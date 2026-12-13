@@ -8,7 +8,7 @@ Avoid importing solver workflows to satisfy an integral dependency.
 
 ## Source layout and provenance
 
-- `src/` and the top-level build files are maintained here. The
+- `src/`, `cmake/` and the top-level build files are maintained here. The
   `upstream-bindings` branch preserves the original filtered history.
 - `vendor/abacus/{source,cmake}` contains the selected native files. Entries
   in `tools/abacus-files.txt` use ABACUS paths. `LICENSE` and selected
@@ -71,6 +71,12 @@ git diff --binary abacus-09b6f95e2 integrals-c63e324a3 -- vendor/abacus > /tmp/p
    its upstream path to the sorted manifest. Check CMake source lists, quoted
    headers and CUDA-only includes. Keep test data and its notices together.
    A CPU dependency list alone misses the CUDA kernels.
+
+   Compare upstream changes to `source/source_base/CMakeLists.txt` with
+   [cmake/IntegralBase.cmake](cmake/IntegralBase.cmake). The standalone
+   build uses the latter for its base sources. Keep the vendored list
+   unchanged for reference. Add or remove native dependencies in the local
+   list and `tools/abacus-files.txt` together.
 
 4. Review licenses on every update, including changed third-party headers,
    data and header-only dependencies. Record the date, upstream SHA, local

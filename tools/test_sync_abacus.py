@@ -4,7 +4,15 @@ import subprocess
 import tempfile
 import unittest
 
-from sync_abacus import sync
+from sync_abacus import ROOT, destination, sync
+
+
+class ManifestTest(unittest.TestCase):
+    def test_selected_snapshot(self):
+        names = (ROOT / "tools/abacus-files.txt").read_text().splitlines()
+        self.assertEqual(names, sorted(set(names)))
+        for name in names:
+            self.assertTrue(destination(ROOT, name).is_file(), name)
 
 
 class SnapshotTest(unittest.TestCase):

@@ -14,10 +14,10 @@ The following notices apply to their respective components.
 - The batched GPU kernels in `source/source_hamilt/module_gint/kernel`
   acknowledge [MAGMA](https://icl.utk.edu/magma/). See the comments in
   `gemm_tn_vbatch.cuh` and the [MAGMA notice](LICENSES/MAGMA.txt).
-- `source/source_base/opt_dcsrch.cpp` credits the translation of
-  [SciPy's MINPACK-2 line search](https://github.com/scipy/scipy/tree/v1.9.0/scipy/optimize/minpack2).
-  See the [SciPy notice](LICENSES/SciPy.txt) and the original authors
-  credited in the source.
+- The [original optimizer](https://github.com/maki49/pyabacus-int/blob/integrals-c63e324a3/vendor/abacus/source/source_base/opt_dcsrch.cpp)
+  credits [SciPy's MINPACK-2 line search](https://github.com/scipy/scipy/tree/v1.9.0/scipy/optimize/minpack2).
+  The integral library excludes that optimizer. We retain the
+  [SciPy notice](LICENSES/SciPy.txt) for the historical import.
 
 ## Build dependencies
 

@@ -72,9 +72,7 @@ include_directories(${BASE_PATH} ${ABACUS_SOURCE_DIR}
 
 # add basic libraries
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
-# add base
-set(BASE_BINARY_DIR "${PROJECT_BINARY_DIR}/base")
-add_subdirectory(${ABACUS_SOURCE_DIR}/source_base ${BASE_BINARY_DIR})
+include(cmake/IntegralBase.cmake)
 # add parameter
 set(PARAMETER_BINARY_DIR "${PROJECT_BINARY_DIR}/parameter")
 add_subdirectory(${ABACUS_SOURCE_DIR}/source_io/module_parameter

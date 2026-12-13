@@ -36,7 +36,10 @@ for build instructions.
 On 2026-12-13 maki49 removed the external driver, SCF workflow, standalone
 eigensolvers and their private dependencies. The original interfaces remain
 in the import history. The integral library retains the Cell and STRU/XYZ
-helpers and the UPF reader.
+helpers and the UPF reader. ModuleBase shares the native NAO library with
+the integral modules. The [standalone base target](cmake/IntegralBase.cmake)
+omits SCF mixing, optimizers, solver parallel setup and output utilities.
+The snapshot keeps the upstream base build file for comparison during syncs.
 
 ## Upstream license records
 
