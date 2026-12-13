@@ -73,6 +73,24 @@ PYABACUS_TEST_GRID_DEVICE=cuda OMP_NUM_THREADS=2 mpiexec -n 4 \
   python -m mpi4py -m pytest -q -rs tests/test_distributed_gint.py tests/test_ri_integrals.py
 ```
 
+## API documentation
+
+Build the [API reference](https://maki49.github.io/pyabacus-int/) with Python
+3.13 and the CPU dependencies for localized RI. Sphinx imports the installed
+package. Reinstall it after changing bindings or docstrings.
+
+```sh
+python -m pip install -r docs/requirements.txt . -Ccmake.define.PYABACUS_RI=ON
+OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 python -m pytest -q --markdown-docs README.md
+python -m sphinx -n -W --keep-going -b html -d docs/_build/doctrees docs docs/_build/html
+```
+
+Open `docs/_build/html/index.html`. Keep each introductory example in
+`README.md`. The three API pages include the corresponding code blocks
+directly. If the first import changes, update the `:start-at:` marker in
+the matching `.rst` file. The [workflow](.github/workflows/docs.yml)
+checks pull requests and deploys successful builds of `main` to GitHub Pages.
+
 ## Distribution
 
 Use `python -m build --sdist` and build the wheel from that source archive
