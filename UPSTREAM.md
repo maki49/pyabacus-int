@@ -31,6 +31,13 @@ The build uses selected ABACUS files from `vendor/abacus`. Test data lives under
 See [AGENTS.md](AGENTS.md) for updates and [CONTRIBUTING.md](CONTRIBUTING.md)
 for build instructions.
 
+## Standalone scope
+
+On 2026-12-13 maki49 removed the external driver, SCF workflow, standalone
+eigensolvers and their private dependencies. The original interfaces remain
+in the import history. The integral library retains the Cell and STRU/XYZ
+helpers and the UPF reader.
+
 ## Upstream license records
 
 The [root license](https://github.com/deepmodeling/abacus-develop/blob/09b6f95e2959bac057b56d43041ad04c9c43ed04/LICENSE)

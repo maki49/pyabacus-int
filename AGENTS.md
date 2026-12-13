@@ -3,7 +3,7 @@
 This repository builds NAO integral bindings from a selected ABACUS snapshot.
 The distribution is `pyabacus-int` and the Python import is `pyabacus`.
 Keep CPU two-center, CPU and CUDA Gint, and CPU localized RI working without
-an ABACUS source checkout. The optional driver uses an external executable.
+an ABACUS source checkout.
 Avoid importing solver workflows to satisfy an integral dependency.
 
 ## Source layout and provenance

@@ -53,8 +53,8 @@ the installed oneAPI release.
 
 Run from the repository root with the installed wheel. Set
 `MKL_NUM_THREADS=1` and `OPENBLAS_NUM_THREADS=1` for these tests. LibXC with
-r2SCAN enables the optional external meta-GGA checks. The inherited driver
-tests use an external ABACUS installation and CG tests require ATen support.
+r2SCAN enables the optional external meta-GGA checks. The plotting
+examples have additional dependencies listed in [the examples](docs/integrals.md).
 
 ```sh
 python -c 'from pyabacus.ModuleRI import RIIntegrator'

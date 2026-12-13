@@ -53,10 +53,5 @@ International](https://creativecommons.org/licenses/by-sa/4.0/)
 
 The `Si.pz-n-nc.UPF` header credits TM and the atomic code by A. Dal Corso.
 The numerical orbitals and STRU fixture retain their original ABACUS
-contents. The example and test matrices
-[PARSEC/Si2](https://sparse.tamu.edu/PARSEC/Si2) and
-[PARSEC/Na5](https://sparse.tamu.edu/PARSEC/Na5) in pyabacus credit
-Y. Zhou, Y. Saad, M. Tiago and J. Chelikowsky (2005), edited by T. Davis
-for the SuiteSparse Matrix Collection. These data are used for tests and examples
-and are excluded from the Python wheel. Their presence in the source tree
-does not assign them the SG15 license.
+contents. These data are excluded from the Python wheel. The SG15 license
+declarations above apply only to the identified SG15 files.
