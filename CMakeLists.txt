@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.15...3.26)
+cmake_minimum_required(VERSION 3.18...3.26)
 
 # project settings
 project(
@@ -11,14 +11,15 @@ find_package(Python REQUIRED COMPONENTS Interpreter Development.Module)
 find_package(pybind11 CONFIG REQUIRED)
 
 # set source path
-set(ABACUS_SOURCE_DIR "${PROJECT_SOURCE_DIR}/../../source")
+set(ABACUS_ROOT "${PROJECT_SOURCE_DIR}/vendor/abacus")
+set(ABACUS_SOURCE_DIR "${ABACUS_ROOT}/source")
 set(BASE_PATH "${ABACUS_SOURCE_DIR}/source_base")
 set(NAO_PATH "${ABACUS_SOURCE_DIR}/source_basis/module_nao")
 set(HSOLVER_PATH "${ABACUS_SOURCE_DIR}/source_hsolver")
 set(PSI_PATH "${ABACUS_SOURCE_DIR}/source_psi")
 set(ENABLE_LCAO ON)
-list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/../../cmake"
-     "${PROJECT_SOURCE_DIR}/../../cmake/modules")
+list(APPEND CMAKE_MODULE_PATH "${ABACUS_ROOT}/cmake"
+     "${ABACUS_ROOT}/cmake/modules")
 
 # add math_libs
 if(DEFINED ENV{MKLROOT} AND NOT DEFINED MKLROOT)
@@ -30,7 +31,7 @@ if(MKLROOT)
   if(ENABLE_MPI)
     find_package(MPI REQUIRED)
     include_directories(${MPI_CXX_INCLUDE_PATH})
-    #add_compile_definitions(__MPI)
+    # add_compile_definitions(__MPI)
   endif()
 
   set(ENABLE_OPENMP ON)
@@ -43,8 +44,9 @@ if(MKLROOT)
   add_definitions(-D__MKL)
   include_directories(${MKL_INCLUDE} ${MKL_INCLUDE}/fftw)
 
-  # Since libtorch will find its own MKL, the fftw part conflicts with the original one.
-  # When enable deepks, mkl will be linked within ${TORCH_LIBRARIES}.
+  # Since libtorch will find its own MKL, the fftw part conflicts with the
+  # original one. When enable deepks, mkl will be linked within
+  # ${TORCH_LIBRARIES}.
   if(NOT ENABLE_MLALGO)
     list(APPEND math_libs abacus::mkl)
   endif()
@@ -84,17 +86,8 @@ set(ORB_BINARY_DIR "${PROJECT_BINARY_DIR}/orb")
 add_subdirectory(${ABACUS_SOURCE_DIR}/source_basis/module_ao ${ORB_BINARY_DIR})
 # set(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE)
 
-# set RPATH
-execute_process(
-  COMMAND
-    "${PYTHON_EXECUTABLE}" -c
-    "from distutils.sysconfig import get_python_lib; print(get_python_lib())"
-  OUTPUT_VARIABLE PYTHON_SITE_PACKAGES
-  OUTPUT_STRIP_TRAILING_WHITESPACE)
-
-# set package name to pyabacus
+# Keep the import name compatible with the original bindings.
 set(TARGET_PACK pyabacus)
-set(CMAKE_INSTALL_RPATH "${PYTHON_SITE_PACKAGES}/${TARGET_PACK}")
 
 # Option to build the driver module (requires full ABACUS library)
 option(BUILD_PYABACUS_DRIVER "Build PyABACUS driver module" OFF)

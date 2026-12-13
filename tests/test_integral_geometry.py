@@ -8,7 +8,7 @@ from pyabacus.ModuleGint import GridIntegrator
 from pyabacus.ModuleNAO import RadialCollection
 
 
-DATA = Path(__file__).resolve().parents[3] / "tests/PP_ORB"
+DATA = Path(__file__).resolve().parent / "PP_ORB"
 ORBITALS = [str(DATA / name) for name in
             ("H_gga_6au_60Ry_1s.orb", "H_gga_6au_60Ry_1s.orb", "H_gga_8au_60Ry_2s1p.orb")]
 LATTICE = np.array([[21., 1., -2.], [3., 20., 1.5], [-1., 2., 22.]])

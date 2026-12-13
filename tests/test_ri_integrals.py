@@ -15,7 +15,7 @@ except ModuleNotFoundError as error:
         raise
     pytest.skip("wheel built without PYABACUS_RI", allow_module_level=True)
 
-ORBITAL = Path(__file__).resolve().parents[3] / "tests/PP_ORB/H_gga_6au_60Ry_1s.orb"
+ORBITAL = Path(__file__).resolve().parent / "PP_ORB/H_gga_6au_60Ry_1s.orb"
 
 
 def hydrogen_pair(positions, kernel, derivatives):

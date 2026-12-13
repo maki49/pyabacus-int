@@ -23,7 +23,7 @@ def test_distributed_ao_matrices():
 
 
 def _compare_layouts(comm, process_grid):
-    paths = Path(__file__).resolve().parents[3] / "tests/PP_ORB"
+    paths = Path(__file__).resolve().parent / "PP_ORB"
     ao = RadialCollection()
     ao.build(1, [str(paths / "Si_dojo_6au_sz.orb")], "o")
     mesh = (23, 12, 16)

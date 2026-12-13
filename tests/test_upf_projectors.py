@@ -8,7 +8,7 @@ import pytest
 
 from pyabacus import ModuleNAO as nao
 
-DATA = Path(__file__).resolve().parents[3] / "tests" / "PP_ORB"
+DATA = Path(__file__).resolve().parent / "PP_ORB"
 
 
 def test_upf_projectors_and_two_center_gradients():

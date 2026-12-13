@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from pyabacus import ModuleNAO as nao
 from pyabacus import ModuleBase as base
@@ -39,9 +41,9 @@ def test_nr():
     assert chi.is_fft_compliant == False 
 
 def test_rc():
-    orb_dir = '../../../tests/PP_ORB/'
+    orb_dir = Path(__file__).resolve().parent / "PP_ORB"
     file_list = ["C_gga_8au_100Ry_2s2p1d.orb", "H_gga_8au_60Ry_2s1p.orb", "O_gga_10au_100Ry_2s2p1d.orb", "Fe_gga_9au_100Ry_4s2p2d1f.orb"]
-    file_list = [orb_dir + orbfile for orbfile in file_list]
+    file_list = [str(orb_dir / orbfile) for orbfile in file_list]
     nfile = len(file_list)
 
     orb = nao.RadialCollection()
@@ -77,9 +79,9 @@ def test_rc():
     assert orb(0,2,0).l == 2
 
 def test_twocenterintegrator():
-    orb_dir = '../../../tests/PP_ORB/'
+    orb_dir = Path(__file__).resolve().parent / "PP_ORB"
     file_list = ["C_gga_8au_100Ry_2s2p1d.orb", "O_gga_10au_100Ry_2s2p1d.orb"]
-    file_list = [orb_dir + orbfile for orbfile in file_list]
+    file_list = [str(orb_dir / orbfile) for orbfile in file_list]
 
     orb = nao.RadialCollection()
     orb.build(2, file_list, 'o')

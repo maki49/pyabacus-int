@@ -7,7 +7,7 @@ import pytest
 from pyabacus.ModuleGint import LocalIonicPotential
 
 
-PP = Path(__file__).resolve().parents[3] / "tests/PP_ORB"
+PP = Path(__file__).resolve().parent / "PP_ORB"
 FILES = [PP / "O_ONCV_PBE-1.0.upf", PP / "H_ONCV_PBE-1.0.upf"]
 LATTICE = np.array([[12., 0., 0.], [1.2, 10., 0.], [0.3, 1.3, 11.]])
 SITES = np.array([[2., 1., -1.], [4., 4., 2.]])

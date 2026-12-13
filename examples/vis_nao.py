@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from pyabacus import ModuleNAO as nao
 import numpy as np
 from scipy.special import sph_harm
@@ -57,9 +59,9 @@ def orbital_plot(orb, itype, l, zeta, m):
 
 if __name__ == '__main__':
 
-    orb_dir = '../../../tests/PP_ORB/'
+    orb_dir = Path(__file__).resolve().parents[1] / "tests/PP_ORB"
     file_list = ['H_gga_8au_100Ry_2s1p.orb', 'O_gga_10au_100Ry_2s2p1d.orb']
-    file_list = [orb_dir + orbfile for orbfile in file_list ]
+    file_list = [str(orb_dir / orbfile) for orbfile in file_list]
     nfile = len(file_list)
 
     # set parameters

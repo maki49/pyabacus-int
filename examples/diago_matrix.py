@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from pyabacus import hsolver
 import numpy as np
 import scipy
@@ -54,7 +56,7 @@ def calc_eigsh(mat_file):
     return e
 
 if __name__ == '__main__':
-    mat_file = './Si2.mat'
+    mat_file = Path(__file__).with_name("Si2.mat")
     method = ['dav_subspace', 'davidson', 'cg']
     
     for m in method:

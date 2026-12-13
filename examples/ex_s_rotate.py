@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 # import pytest
+from pathlib import Path
+
 from pyabacus import ModuleNAO as nao
 from pyabacus import ModuleBase as base
 import numpy as np
@@ -11,10 +13,10 @@ from wigner_real import R, wigner_d_real
 
 import matplotlib.pyplot as plt
 
-orb_dir = '../../../tests/PP_ORB/'
+orb_dir = Path(__file__).resolve().parents[1] / "tests/PP_ORB"
 file_list = ['H_gga_8au_100Ry_2s1p.orb', 'O_gga_10au_100Ry_2s2p1d.orb']
 
-file_list = [orb_dir + orbfile for orbfile in file_list ]
+file_list = [str(orb_dir / orbfile) for orbfile in file_list]
 nfile = len(file_list)
 
 orb = nao.RadialCollection()
@@ -22,7 +24,7 @@ orb.build(nfile, file_list, 'o')
 sbt = base.SphericalBesselTransformer()
 orb.set_transformer(sbt)
 
-rmax = orb.rcut_max * 2.0
+rmax = orb.rcut_max() * 2.0
 dr = 0.01
 nr = int(rmax / dr) + 1
 

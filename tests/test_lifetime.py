@@ -8,6 +8,8 @@ are safe to use even after the C++ object is destroyed (because
 they are copies, not views).
 """
 
+from pathlib import Path
+
 import pytest
 import numpy as np
 from pyabacus import ModuleNAO as nao
@@ -112,8 +114,8 @@ def test_multiple_array_accesses():
 
 def test_radial_collection_array_lifetime():
     """Test array lifetime for RadialCollection objects."""
-    orb_dir = '../../../tests/PP_ORB/'
-    file_list = [orb_dir + "C_gga_8au_100Ry_2s2p1d.orb"]
+    orb_dir = Path(__file__).resolve().parent / "PP_ORB"
+    file_list = [str(orb_dir / "C_gga_8au_100Ry_2s2p1d.orb")]
 
     try:
         orb = nao.RadialCollection()

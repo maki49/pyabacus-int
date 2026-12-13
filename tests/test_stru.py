@@ -6,7 +6,7 @@ import pytest
 from pyabacus.io.stru import read_stru, write_stru
 
 
-WATER = Path(__file__).resolve().parents[3] / "tests/08_RI/lr_tddft_lda_s1_gamma/STRU"
+WATER = Path(__file__).resolve().parent / "08_RI/lr_tddft_lda_s1_gamma/STRU"
 
 
 def test_auxiliary_orbital_paths_roundtrip(tmp_path):

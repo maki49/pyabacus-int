@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from pyabacus import hsolver
 import numpy as np
@@ -68,7 +70,7 @@ def test_random_matrix_diag(method):
     pytest.param('./test_diag/Na5.mat', 16, 1e-8, 'cg', marks=pytest.mark.skipif(not _cg_available, reason="CG requires ATen support")),
 ])
 def test_diag(file_name, nband, atol, method):
-    h_sparse = scipy.io.loadmat(file_name)['Problem']['A'][0, 0]
+    h_sparse = scipy.io.loadmat(Path(__file__).resolve().parent / file_name)['Problem']['A'][0, 0]
     e_pyabacus = diag_pyabacus(h_sparse, nband, method)
     e_scipy = diag_eigsh(h_sparse, nband)
     np.testing.assert_allclose(e_pyabacus, e_scipy, atol=atol)

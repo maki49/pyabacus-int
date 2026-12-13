@@ -12,14 +12,14 @@ from pyabacus.ModuleNAO import RadialCollection
 @pytest.fixture(scope="module")
 def orbitals():
     basis = RadialCollection()
-    source = Path(__file__).resolve().parents[3] / "tests/PP_ORB/H_gga_6au_60Ry_1s.orb"
+    source = Path(__file__).resolve().parent / "PP_ORB/H_gga_6au_60Ry_1s.orb"
     basis.build(1, [str(source)], "o")
     return basis
 
 
 @pytest.fixture(scope="module")
 def mixed_orbitals():
-    files = Path(__file__).resolve().parents[3] / "tests/PP_ORB"
+    files = Path(__file__).resolve().parent / "PP_ORB"
     basis = RadialCollection()
     basis.build(2, [str(files / "H_gga_6au_60Ry_1s.orb"), str(files / "Si_dojo_6au_sz.orb")], "o")
     return basis
