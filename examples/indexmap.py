@@ -1,5 +1,5 @@
 def _index_map(ntype, natom, lmax, nzeta=None):
-    '''
+    r'''
     Bijective map between the composite index (itype, iatom, l, zeta, m)
     and linearized orbital index mu.
 

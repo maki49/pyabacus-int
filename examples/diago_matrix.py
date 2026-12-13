@@ -57,7 +57,9 @@ def calc_eigsh(mat_file):
 
 if __name__ == '__main__':
     mat_file = Path(__file__).with_name("Si2.mat")
-    method = ['dav_subspace', 'davidson', 'cg']
+    method = ['dav_subspace', 'davidson']
+    if hsolver.cg_available():
+        method.append('cg')
     
     for m in method:
         print(f'\n====== Calculating eigenvalues using {m} method... ======')

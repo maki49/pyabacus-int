@@ -1,5 +1,12 @@
 # NAO integral examples
 
+Run the snippets from the repository root after following the
+[build instructions](../CONTRIBUTING.md). The two-center, periodic grid
+and localized RI sections each start with a standalone calculation.
+The rotation example in `examples/ex_s_rotate.py` also uses SymPy and
+Matplotlib. The orbital plot in `examples/vis_nao.py` uses SciPy,
+Matplotlib and Plotly.
+
 ## Two-center projector integrals
 
 Use `RadialCollection.build_projectors` to load the nonlocal projectors of scalar norm-conserving UPF 2 XML files. The file order sets the species indices. The following example uses files in the repository's `tests/PP_ORB` directory.
@@ -120,8 +127,13 @@ For an existing LibRI and LibComm installation, pass their roots with
 Use one process for the complete set of real-space blocks.
 
 ```python
+import numpy as np
 from pyabacus.ModuleRI import generate_ri_integrals
 
+lattice = 20.0 * np.eye(3)
+positions_bohr = np.array([[0., 0., 0.], [2., 0.3, 0.]])
+species = [0, 0]
+orbital_files = ["tests/PP_ORB/H_gga_6au_60Ry_1s.orb"]
 C, V, dC, dV = generate_ri_integrals(
     lattice, positions_bohr, species, orbital_files, kernel="hse",
     omega=0.11, lcao_ecut=10, rmesh_times=1, derivatives=True,

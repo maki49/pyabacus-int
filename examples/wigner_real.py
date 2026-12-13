@@ -78,7 +78,7 @@ def Yl_real(l, polar, azimuth, m_order='abacus'):
 
 
 def ToReal(l):
-    '''
+    r'''
     Standard-to-real transform for spherical harmonics:
 
             |lm_real> = \sum_{m'} |lm'> U[m',m]

@@ -2,19 +2,23 @@ from pathlib import Path
 
 from pyabacus import ModuleNAO as nao
 import numpy as np
-from scipy.special import sph_harm
+from scipy import special
 from scipy.interpolate import CubicSpline
 
 import matplotlib.pyplot as plt
 import plotly.graph_objects as go
 
 def real_sph_harm(l, m, polar, azimuth):
-    if m > 0:
-        return np.sqrt(2) * np.real(sph_harm(m, l, azimuth, polar))
-    elif m < 0:
-        return np.sqrt(2) * np.imag(sph_harm(m, l, azimuth, polar))
+    if hasattr(special, "sph_harm_y"):
+        harmonic = special.sph_harm_y(l, m, polar, azimuth)
     else:
-        return np.real(sph_harm(m, l, azimuth, polar))
+        harmonic = special.sph_harm(m, l, azimuth, polar)
+    if m > 0:
+        return np.sqrt(2) * np.real(harmonic)
+    elif m < 0:
+        return np.sqrt(2) * np.imag(harmonic)
+    else:
+        return np.real(harmonic)
 
 
 def cart2sph(x, y, z):

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-# import pytest
 from pathlib import Path
 
 from pyabacus import ModuleNAO as nao
@@ -57,7 +56,7 @@ for mu in range(nao):
     for nu in range(nao):
         itype2, iatom2, l2, zeta2, m2 = mu2comp[nu]
         vR = coord[itype2][iatom2] - coord[itype1][iatom1]
-        S[mu, nu] = S_intor.calculate(itype1, l1, zeta1, m1, itype2, l2, zeta2, m2, vR)[0]
+        S[mu, nu] = S_intor.calculate(itype1, l1, zeta1, m1, itype2, l2, zeta2, m2, vR)[0].item()
 
 
 S_prerot = np.copy(S)
@@ -91,7 +90,7 @@ for mu in range(nao):
     for nu in range(nao):
         itype2, iatom2, l2, zeta2, m2 = mu2comp[nu]
         vR = coord[itype2][iatom2] - coord[itype1][iatom1]
-        S[mu, nu] = S_intor.calculate(itype1, l1, zeta1, m1, itype2, l2, zeta2, m2, vR)[0]
+        S[mu, nu] = S_intor.calculate(itype1, l1, zeta1, m1, itype2, l2, zeta2, m2, vR)[0].item()
 
 val, vec = np.linalg.eigh(S)
 
