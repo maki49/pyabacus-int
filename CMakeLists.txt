@@ -93,8 +93,8 @@ if(NOT TARGET OpenMP::OpenMP_CXX)
 endif()
 
 # add subdirectories for submodules
-add_subdirectory(${PROJECT_SOURCE_DIR}/src/ModuleBase)
 add_subdirectory(${PROJECT_SOURCE_DIR}/src/ModuleNAO)
+add_subdirectory(${PROJECT_SOURCE_DIR}/src/ModuleBase)
 add_subdirectory(${PROJECT_SOURCE_DIR}/src/ModuleGint)
 
 option(PYABACUS_RI "Build native localized RI integral generation" OFF)
