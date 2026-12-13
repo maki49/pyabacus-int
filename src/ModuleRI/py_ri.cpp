@@ -1,7 +1,9 @@
 #include "../utils/integral_cell.h"
 
+#include "source_base/parallel_shared_memory.h"
 #include "source_base/sph_bessel_recursive.h"
 #include "source_basis/module_nao/two_center_bundle.h"
+#include "source_lcao/module_ri/conv_coulomb_pot_k.h"
 #include "source_lcao/module_ri/exx_abfs_ctor_orbs.h"
 #include "source_lcao/module_ri/exx_abfs_io.h"
 #include "source_lcao/module_ri/lri_cv.h"
@@ -185,7 +187,10 @@ class RIIntegrator
         info_.Cs_inv_thr = cs_inv_thr;
         cv_.set_info_ri(&info_);
         std::shared_ptr<ORB_gaunt_table> gaunt = std::make_shared<ORB_gaunt_table>();
-        cv_.set_orbitals(cell_, orb, lcaos, abfs, convolved, kmesh_times, gaunt, true, false);
+        const double kernel_support = Conv_Coulomb_Pot_K::spencer_support_radius(params);
+        const Parallel_Common::SharedMemoryContext private_storage;
+        cv_.set_orbitals(cell_, orb, lcaos, abfs, convolved, kmesh_times, gaunt, true, false,
+                         private_storage, kernel_support);
         // The radial tables now contain all values needed by the fit.
         for (ModuleBase::Sph_Bessel_Recursive::D2 &table : ModuleBase::Sph_Bessel_Recursive_Pool::D2::sb_pool)
         {

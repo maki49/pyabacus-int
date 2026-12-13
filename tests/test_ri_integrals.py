@@ -49,6 +49,22 @@ def test_relative_cartesian_derivative(kernel):
         np.testing.assert_allclose(original[key], moved[0, 1, (-1, 0, 0)], atol=1e-11)
 
 
+@pytest.mark.parametrize("kernel, correction, keep_diagonal", [
+    ("hf", None, False), ("hf", "limits", True), ("hse", None, True),
+])
+def test_spencer_support_for_coulomb_blocks(kernel, correction, keep_diagonal):
+    # The radial table reaches 30 bohr. The HF Spencer support including
+    # both 6-bohr auxiliary orbitals is about 24.4 bohr, between 20 and 20 sqrt(2).
+    _, v, _, dv = generate_ri_integrals(
+        20 * np.eye(3), [[0., 0., 0.]], [0], [ORBITAL], kernel=kernel,
+        singularity_correction=correction, lcao_ecut=10, lcao_dk=0.03,
+        kmesh_times=2, rmesh_times=4, derivatives=True,
+    )
+    for blocks in (v, *dv):
+        assert (0, 0, (1, 0, 0)) in blocks
+        assert ((0, 0, (1, 1, 0)) in blocks) == keep_diagonal
+
+
 def test_shared_storage_capsule_survives_fit():
     import ctypes
 

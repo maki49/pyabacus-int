@@ -92,7 +92,9 @@ def generate_ri_integrals(lattice, positions, species, orbital_files, *, kernel,
     of j relative to i. C has axes (aux_i, orbital_i, orbital_j), V has axes
     (aux_i, aux_j). Each derivative is a tuple of three dictionaries, ordered
     x, y, z, for the relative Cartesian displacement at fixed cell, per bohr.
-    With derivatives=False the three derivative dictionaries are empty.
+    HF with Spencer truncation omits V and dV blocks outside the interaction
+    range of the two auxiliary orbitals. With derivatives=False the three
+    derivative dictionaries are empty.
     partition=(rank, size) returns disjoint blocks by first atom index, including empty partitions.
     Arrays are read-only views owning shared native tensor storage.
     HF and short-range HSE both return unit-weight interactions; multiply the
