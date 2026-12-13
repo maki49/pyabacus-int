@@ -16,9 +16,7 @@ def read_xyz(filepath: str) -> Tuple[List[str], np.ndarray]:
         filepath: Path to the XYZ file
         
     Returns:
-        Tuple containing:
-            - List of atomic symbols
-            - Numpy array of atomic coordinates
+        A list of atomic symbols and an array of Cartesian coordinates.
             
     Raises:
         FileNotFoundError: If the file doesn't exist

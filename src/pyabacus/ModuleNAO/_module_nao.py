@@ -15,14 +15,13 @@ from typing import overload, List, Tuple
 from ._nao_pack import RadialCollection as _RadialCollection, TwoCenterIntegrator as _TwoCenterIntegrator, NumericalRadial as _NumericalRadial
 
 class RadialCollection(_RadialCollection):
-    def __init__(self) -> None: 
-        """
-        A class that holds all numerical radial functions of the same kind. 
-        
-        An instance of this class could be the collection of all radial functions 
-        of numerical atomic orbitals, or all Kleinman-Bylander beta functions from 
-        all elements involved in a calculation.
-        """
+    """Radial functions for all species in one orbital or projector basis.
+
+    Load orbitals with ``build`` or Kleinman–Bylander projectors with
+    ``build_projectors``. Use separate collections for the two bases.
+    """
+
+    def __init__(self) -> None:
         super().__init__()
     
     def build(
@@ -32,7 +31,8 @@ class RadialCollection(_RadialCollection):
         ftype: str = '\0'
     ) -> None:
         """
-        Builds the collection from (orbital) files.
+        Load one file per species in ``file_list`` order.
+        Use ``ftype="o"`` for ABACUS orbital files.
         """
         super().build(nfile, file_list, ftype)
 
@@ -67,7 +67,7 @@ class RadialCollection(_RadialCollection):
         update: int = 0
     ) -> None:
         """
-        Sets a spherical Bessel transformers for all RadialSet objects.
+        Share a spherical Bessel transformer across the collection.
         """
         super().set_transformer(sbt, update)
     
@@ -80,7 +80,11 @@ class RadialCollection(_RadialCollection):
         enable_fft: bool = False
     ) -> None:
         """
-        Sets a common uniform grid for all RadialSet objects.
+        Set a uniform grid from zero to ``cutoff`` for the whole collection.
+
+        Use ``for_r_space=True`` for a real-space grid. Mode ``"i"``
+        interpolates existing samples. Set ``enable_fft=True`` to also
+        prepare the matching grid and values in the other space.
         """
         super().set_uniform_grid(for_r_space, ngrid, cutoff, mode, enable_fft)
     
@@ -102,6 +106,7 @@ class RadialCollection(_RadialCollection):
         l: int, 
         izeta: int
     ) -> 'NumericalRadial': 
+        """Select one radial function by species, angular momentum and radial index."""
         return super().__call__(itype, l, izeta)
         
     def symbol(self, itype: int) -> str: 
@@ -147,29 +152,14 @@ class RadialCollection(_RadialCollection):
         return super().nchi(*args, **kwargs)
     
 class TwoCenterIntegrator(_TwoCenterIntegrator):
-    def __init__(self) -> None: 
-        """
-        A class to compute two-center integrals.
+    """Tabulate two-center integrals between two radial collections.
 
-        This class computes two-center integrals of the form:
+    The native kernel combines radial tables with real Gaunt coefficients.
+    Each call evaluates an overlap or kinetic integral between a bra at the
+    origin and a ket displaced by the supplied vector.
+    """
 
-                            /    
-                    I(R) = | dr phi1(r) (op) phi2(r - R)
-                            /               
-
-        as well as their gradients, where op is 1 (overlap) or minus Laplacian (kinetic), and phi1, 
-        phi2 are "atomic-orbital-like" functions of the form:
-
-                    phi(r) = chi(|r|) * Ylm(r/|r|)
-
-        where chi is some numerical radial function and Ylm is some real spherical harmonics.
-
-        This class is designed to efficiently compute the two-center integrals
-        between two "collections" of the above functions with various R, e.g., the
-        overlap integrals between all numerical atomic orbitals and all
-        Kleinman-Bylander nonlocal projectors, the overlap & kinetic integrals between all numerical atomic orbitals, etc.
-        This is done by tabulating the radial part of the integrals on an r-space grid and the real Gaunt coefficients in advance.
-        """
+    def __init__(self) -> None:
         super().__init__()
     
     def tabulate(
@@ -181,14 +171,10 @@ class TwoCenterIntegrator(_TwoCenterIntegrator):
         cutoff: float
     ) -> None:
         """
-        Tabulates the radial part of a two-center integral.
+        Prepare radial tables for the bra and ket collections.
 
-        Parameters:
-        bra (RadialFunctions): The radial functions of the first collection.
-        ket (RadialFunctions): The radial functions of the second collection.
-        op (char): Operator, could be 'S' (overlap) or 'T' (kinetic).
-        nr (int): Number of r-space grid points.
-        cutoff (float): r-space cutoff radius.
+        Use ``op="S"`` for overlap or ``op="T"`` for kinetic energy in Ry.
+        The table spans ``nr`` points from zero to ``cutoff`` in bohr.
         """
         super().tabulate(bra, ket, op, nr, cutoff)
     
@@ -229,15 +215,10 @@ class TwoCenterIntegrator(_TwoCenterIntegrator):
         cal_grad: bool = False
     ) -> Tuple[NDArray[np.float64], NDArray[np.float64]]:
         """
-        Compute the two-center integrals.
+        Evaluate a single orbital pair using the tabulated operator.
 
-        This function calculates the two-center integral
-
-                            /    
-                    I(R) = | dr phi1(r) (op_) phi2(r - R)
-                            /               
-
-        or its gradient by using the tabulated radial part and real Gaunt coefficients.
+        The integral is over the bra at the origin and the ket translated
+        by ``pvR``. Its gradient acts on the ket centre.
 
         Parameters
         ----------
@@ -258,16 +239,16 @@ class TwoCenterIntegrator(_TwoCenterIntegrator):
         m2 : int
             Magnetic quantum number of orbital 2.
         pvR : array_like
-            R2 - R1, the displacement vector between the two centers.
-        cal_grad : bool, optional
-            The gradient will not be computed if cal_grad is false.
+            Cartesian ket position minus bra position in bohr, shape ``(3,)``.
+        cal_grad : bool
+            Set to true to compute the gradient.
         
         Returns
         -------
-        out_array : array_like
-            The two-center integral.
-        grad_out_array : array_like
-            Gradient of the two-center integral.
+        out_array : numpy.ndarray
+            A one-element array containing the integral.
+        grad_out_array : numpy.ndarray
+            Three Cartesian derivatives, or an empty array if ``cal_grad=False``.
         """
         return super().calculate(itype1, l1, izeta1, m1, itype2, l2, izeta2, m2, pvR, cal_grad)
     
@@ -282,23 +263,23 @@ class TwoCenterIntegrator(_TwoCenterIntegrator):
         deriv: bool
     ) -> List[List[float]]:
         """
-        Compute a batch of two-center integrals.
+        Evaluate one bra orbital against all ket orbitals of species ``itype2``.
 
-        This function calculates the two-center integrals (and optionally their gradients)
-        between one orbital and all orbitals of a certain type from the other collection.
+        The first row contains the integrals in ``orbital_indices`` order.
+        With ``deriv=True`` the next three rows contain the Cartesian
+        derivatives with respect to the displacement ``pvR`` in bohr.
         """
         return super().snap(itype1, l1, izeta1, m1, itype2, pvR, deriv)
 
 class NumericalRadial(_NumericalRadial):
-    def __init__(self) -> None: 
-        """
-        A class that represents a numerical radial function.
+    """One radial function with angular momentum ``l``.
 
-        This class is designed to be the container for the radial part of numerical atomic orbitals, Kleinman-Bylander beta functions, and all other similar numerical radial functions in three-dimensional space, each of which is associated with some angular momentum l and whose r and k space values are related by an l-th order spherical Bessel transform.
+    Initialize either real-space or reciprocal-space samples with ``build``.
+    Use ``set_grid`` or ``set_uniform_grid`` to represent the same function
+    in the other space via a spherical Bessel transform.
+    """
 
-        A NumericalRadial object can be initialized by "build", which requires the angular momentum, the number of grid points, the grid and the corresponding values. Grid does not have to be uniform. One can initialize the object in either r or k space. After initialization, one can set the
-        grid in the other space via set_grid or set_uniform_grid. Values in the other space are automatically computed by a spherical Bessel transform.
-        """
+    def __init__(self) -> None:
         super().__init__()
     
     def build(
@@ -326,11 +307,11 @@ class NumericalRadial(_NumericalRadial):
         ngrid : int
             Number of grid points.
         grid : array_like
-            Grid points, must be positive & strictly increasing.
+            Nonnegative, strictly increasing grid points.
         value : array_like
             Values on the grid.
-        p : float
-            Implicit exponent in input values, see pr_ & pk_.
+        p : int
+            Input samples represent ``x**p * f(x)`` for ``x = r`` or ``x = k``.
         izeta : int
             Multiplicity index of radial functions of the same itype and l.
         symbol : str
@@ -338,11 +319,8 @@ class NumericalRadial(_NumericalRadial):
         itype : int
             Index for the element in calculation.
         init_sbt : bool
-            If true, internal SphericalBesselTransformer will be initialized.
-
-        Notes
-        -----
-        init_sbt is only useful when the internal SphericalBesselTransformer (sbt_) is null-initialized; The function will NOT reset sbt_ if it is already usable.
+            Kept for compatibility. The current native implementation
+            leaves the transformer unchanged.
         """
         super().build(l, for_r_space, ngrid, grid, value, p, izeta, symbol, itype, init_sbt)
     
@@ -361,11 +339,8 @@ class NumericalRadial(_NumericalRadial):
         sbt : SphericalBesselTransformer
             An external transformer.
         update : int
-            Specifies whether and how values are recomputed with the new transformer.
-            Accepted values are:
-            *  0: does not recompute values;
-            *  1: calls a forward transform;
-            * -1: calls a backward transform.
+            Use 0 to keep existing values, 1 for a forward transform
+            (r to k), or -1 for a backward transform (k to r).
         """
         super().set_transformer(sbt, update)
     
@@ -388,15 +363,11 @@ class NumericalRadial(_NumericalRadial):
         ngrid : int
             Number of grid points.
         grid : array_like
-            Grid points, must be positive & strictly increasing.
-        mode : char
-            Specifies how values are updated, could be 'i' or 't':
-            - 'i': New values are obtained by interpolating and zero-padding
-                the existing values from current space. With this option,
-                it is an error if the designated space does not have a grid;
-            - 't': New values are obtained via transform from the other space.
-                With this option, it is an error if the other space does not
-                have a grid.
+            Nonnegative, strictly increasing grid points.
+        mode : str
+            Mode ``'i'`` interpolates and zero-pads the existing grid in
+            this space. Mode ``'t'`` transforms values from the other space.
+            The chosen source grid must already exist.
         """
         super().set_grid(for_r_space, ngrid, grid, mode)
     
@@ -411,9 +382,7 @@ class NumericalRadial(_NumericalRadial):
         """
         Sets up a uniform grid.
 
-        The functionality of this function is similar to set_grid, except that the new grid is a uniform grid specified by the cutoff and the number of grid points, which are calculated as:
-
-            grid[i] = i * (cutoff / (ngrid - 1))
+        The point at index ``i`` is ``i * cutoff / (ngrid - 1)``.
 
         Parameters
         ----------
@@ -425,7 +394,7 @@ class NumericalRadial(_NumericalRadial):
             The maximum value of the grid, which determines the grid spacing.
         enable_fft : bool
             If true, this function will not only set up the grid & values in the designated space, but also sets the grid in the other space such that the r & k grids are FFT-compliant (and updates values via a FFT-based spherical Bessel transform).
-        mode : char
+        mode : str
             Specifies how values are updated, could be 'i' or 't'.
         """
         super().set_uniform_grid(for_r_space, ngrid, cutoff, mode, enable_fft)
@@ -439,11 +408,13 @@ class NumericalRadial(_NumericalRadial):
         """
         Updates values on an existing grid.
 
-        This function does not alter the grid; it merely updates values on the existing grid. The number of values to read from "value" is determined by the current number of points in the r or k space (nr_ or nk_). Values of the other space will be automatically updated if they exist.
+        The other space is updated automatically if its grid exists.
 
         Warning
         -------
-        This function does not check the index bound; use with care!
+        Supply a contiguous array with exactly ``nr`` real-space or ``nk``
+        reciprocal-space samples. The native method reads that many values
+        without checking the input length.
         """
         super().set_value(for_r_space, value, p)
     
@@ -458,11 +429,9 @@ class NumericalRadial(_NumericalRadial):
         """
         Normalizes the radial function.
 
-        The radial function is normalized such that the integral of the square of the function multiplied by the square of the radial coordinate over the entire space is equal to one:
-
-            ∫ from 0 to +∞ of (x^2 * f(x)^2) dx = 1
-
-        where x is r or k. The integral is evaluated with Simpson's rule. Values in the other space are updated automatically via a spherical Bessel transform.
+        Simpson quadrature normalizes the integral of ``x**2 * f(x)**2`` to
+        one, where ``x`` is r or k. A spherical Bessel transform updates the
+        other space if its grid exists.
         """
         super().normalize(for_r_space)
     

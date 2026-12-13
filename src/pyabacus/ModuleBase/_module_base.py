@@ -15,14 +15,13 @@ class Sphbes(_Sphbes):
         super().__init__()
         
     @overload
-    @staticmethod
-    def sphbesj(l: int, x: float) -> float: ...
+    def sphbesj(self, l: int, x: float) -> float: ...
     @overload
-    @staticmethod
     def sphbesj(
+        self,
         n: int, 
         r: NDArray[np.float64], 
-        q: int, 
+        q: float,
         l: int, 
         jl: NDArray[np.float64]
     ) -> None: ...
@@ -31,14 +30,13 @@ class Sphbes(_Sphbes):
         return super().sphbesj(*args, **kwargs)
         
     @overload
-    @staticmethod
-    def dsphbesj(l: int, x: float) -> float: ...
+    def dsphbesj(self, l: int, x: float) -> float: ...
     @overload
-    @staticmethod
     def dsphbesj(
+        self,
         n: int, 
         r: NDArray[np.float64], 
-        q: int, 
+        q: float,
         l: int, 
         djl: NDArray[np.float64]
     ) -> None: ...
@@ -55,16 +53,16 @@ class Integral(_Integral):
         super().__init__()
         
     @overload
-    @staticmethod
     def Simpson_Integral(
+        self,
         mesh: int, 
         func: NDArray[np.float64], 
         rab: NDArray[np.float64], 
         asum: float
     ) -> float: ...
     @overload
-    @staticmethod
     def Simpson_Integral(
+        self,
         mesh: int, 
         func: NDArray[np.float64], 
         dr: float,
@@ -93,15 +91,15 @@ class Integral(_Integral):
         _Integral.Simpson_Integral_alltoinf(mesh, func, rab, asum)
         
     @overload
-    @staticmethod
     def simpson(
+        self,
         n: int,
         f: NDArray[np.float64],
         dx: float
     ) -> float: ...
     @overload
-    @staticmethod
     def simpson(
+        self,
         n: int,
         f: NDArray[np.float64],
         h: NDArray[np.float64],
@@ -111,15 +109,15 @@ class Integral(_Integral):
         return super().simpson(*args, **kwargs)
     
     @overload
-    @staticmethod
     def Gauss_Legendre_grid_and_weight(
+        self,
         n: int,
         x: NDArray[np.float64],
         w: NDArray[np.float64],
     ) -> None: ...
     @overload
-    @staticmethod
     def Gauss_Legendre_grid_and_weight(
+        self,
         xmin: float,
         xmax: float,
         n: int,
