@@ -53,10 +53,27 @@ class RIIntegrator:
             raise ValueError("HSE requires positive omega in inverse bohr")
         self._lattice = lattice.copy()
         self._natoms = len(species)
+        self._ntypes = len(files)
         self._native = _RIIntegrator(
             self._lattice.ravel(), species, files, aux, kernel == "hse", omega,
             singularity_correction, *meshes, pca_threshold, cs_inv_thr,
         )
+
+    def auxiliary_indices(self, itype):
+        """Read-only (type, l, radial copy, m) rows in native C and V axis order.
+
+        Rows refer to one atom of the zero-based species after PCA, merging
+        auxiliary files and filtering. Magnetic order is 0, +1, -1, +2, -2, ...
+        """
+        itype = index(itype)
+        if not 0 <= itype < self._ntypes:
+            raise ValueError("species index outside the RI basis")
+        labels = self._native.auxiliary_indices(itype)
+        result = np.empty((len(labels), 4), dtype=np.intc)
+        result[:, 0] = itype
+        result[:, 1:] = np.asarray(labels, dtype=np.intc).reshape(-1, 3)
+        result.flags.writeable = False
+        return result
 
     def compute(self, positions, *, derivatives=True, partition=(0, 1)):
         """Fit C, V and optional dC, dV at new Cartesian positions in bohr.

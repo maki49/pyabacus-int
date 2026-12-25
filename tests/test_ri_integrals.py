@@ -156,3 +156,27 @@ def test_reuse_across_ionic_steps():
     compare(blocks(fit.compute(sites)), snapshot)
     del fit
     compare(original, snapshot)
+
+
+@pytest.mark.parametrize("threshold", [1.e-4, 0.1])
+def test_auxiliary_indices_match_filtered_axes(threshold):
+    files = [ORBITAL, ORBITAL.parent / "Si_dojo_6au_sz.orb"]
+    fit = RIIntegrator(20*np.eye(3), [1, 0], files, kernel="hse", lcao_ecut=10,
+                       lcao_dk=0.03, kmesh_times=2, rmesh_times=1, pca_threshold=threshold)
+    labels = [fit.auxiliary_indices(i) for i in (1, 0)]
+    c, v, _, _ = fit.compute([[0., 0., 0.], [2., 0.2, 0.]], derivatives=False)
+    for atom, rows in enumerate(labels):
+        assert not rows.flags.writeable
+        assert rows.shape == (len(rows), 4)
+        assert np.all(rows[:, 0] == 1-atom)
+        assert len(rows) == c[atom, atom, (0, 0, 0)].shape[0]
+        for _, l, n, m in rows:
+            if m == 0:
+                shell = rows[(rows[:, 1] == l) & (rows[:, 2] == n), 3]
+                np.testing.assert_array_equal(shell, [0]+[i for a in range(1, l+1) for i in (a, -a)])
+    assert max(labels[0][:, 1]) >= 1
+    for (i, j, _), block in v.items():
+        assert block.shape == (len(labels[i]), len(labels[j]))
+    for invalid in (-1, 2):
+        with pytest.raises(ValueError, match="species index"):
+            fit.auxiliary_indices(invalid)

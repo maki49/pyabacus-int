@@ -168,6 +168,13 @@ for positions in trajectory_bohr:
     C, V, dC, dV = fit.compute(positions, partition=(comm.rank, comm.size))
 ```
 
+Use `fit.auxiliary_indices(itype)` for the final per-species auxiliary basis.
+Each read-only row gives the zero-based species, angular momentum, radial
+copy within that shell and signed magnetic number. The row index is the local
+auxiliary index of the first atom in `C` or either atom in `V`. The labels
+include any additional files and reflect the actual PCA threshold. They are
+independent of the partition passed to `compute`.
+
 
 ## Local ionic pseudopotential
 
