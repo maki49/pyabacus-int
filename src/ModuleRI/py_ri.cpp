@@ -38,6 +38,24 @@ using Blocks = std::map<int, std::map<Site, Block>>;
 using TensorBlocks = Blocks<Tensor>;
 using GradientBlocks = Blocks<std::array<Tensor, 3>>;
 
+MPI_Comm table_communicator(const py::object &comm)
+{
+    if (comm.is_none())
+    {
+        return MPI_COMM_NULL;
+    }
+    int initialized = 0;
+    int finalized = 0;
+    MPI_Initialized(&initialized);
+    MPI_Finalized(&finalized);
+    if (!initialized || finalized)
+    {
+        throw std::runtime_error("RI sharing requires mpi4py and pyabacus to use the same active MPI runtime");
+    }
+    // The Fortran handle works with both integer and pointer-valued MPI_Comm.
+    return MPI_Comm_f2c(comm.attr("py2f")().cast<MPI_Fint>());
+}
+
 // The fit indexes atoms in the input order and auxiliary bases in orbital-file order.
 void init_ri_sites(UnitCell &cell, const std::vector<int> &species)
 {
@@ -152,9 +170,11 @@ class RIIntegrator
                  double kmesh_times,
                  double rmesh_times,
                  double pca_threshold,
-                 double cs_inv_thr)
+                 double cs_inv_thr,
+                 const py::object &comm)
     {
         using Ctor = Exx_Abfs::Construct_Orbs;
+        const Parallel_Common::SharedMemoryContext sharing(table_communicator(comm));
         atoms_.resize(orbitals.size());
         const std::size_t nat = species.size();
         pyabacus::init_integral_cell(cell_, atoms_, nat, lattice);
@@ -185,12 +205,12 @@ class RIIntegrator
         }
         OrbitalSet convolved = Conv_Coulomb_Pot_K::cal_orbs_ccp(abfs, params, rmesh_times);
         info_.Cs_inv_thr = cs_inv_thr;
-        cv_.set_info_ri(&info_);
+        cv_->set_info_ri(&info_);
         std::shared_ptr<ORB_gaunt_table> gaunt = std::make_shared<ORB_gaunt_table>();
         const double kernel_support = Conv_Coulomb_Pot_K::spencer_support_radius(params);
-        const Parallel_Common::SharedMemoryContext private_storage;
-        cv_.set_orbitals(cell_, orb, lcaos, abfs, convolved, kmesh_times, gaunt, true, false,
-                         private_storage, kernel_support);
+        cv_->set_orbitals(cell_, orb, lcaos, abfs, convolved, kmesh_times, gaunt, true, false,
+                          sharing, kernel_support);
+        shared_table_bytes_ = sharing.shared_bytes();
         // The radial tables now contain all values needed by the fit.
         for (ModuleBase::Sph_Bessel_Recursive::D2 &table : ModuleBase::Sph_Bessel_Recursive_Pool::D2::sb_pool)
         {
@@ -205,29 +225,42 @@ class RIIntegrator
     RIIntegrator(const RIIntegrator &) = delete;
     RIIntegrator &operator=(const RIIntegrator &) = delete;
 
+    std::size_t shared_table_bytes() const { return shared_table_bytes_; }
+
+    void close()
+    {
+        // Destroy the orbital tables and release their MPI windows together.
+        cv_.reset();
+        shared_table_bytes_ = 0;
+    }
+
     py::tuple compute(const std::vector<Point> &positions, const std::vector<Point> &fractional,
                       bool derivatives, int rank, int size)
     {
+        if (!cv_)
+        {
+            throw std::runtime_error("RIIntegrator is closed");
+        }
         if (rank < 0 || rank >= size)
         {
             throw std::invalid_argument("RI partition requires 0 <= rank < size");
         }
         const std::vector<CellImage> images = set_positions(cell_, positions, fractional);
-        const FitCacheScope cache_scope{cv_};
+        const FitCacheScope cache_scope{*cv_};
         std::vector<int> centers(cell_.nat);
         std::iota(centers.begin(), centers.end(), 0);
         const std::vector<int> local_centers = RI::Divide_Atoms::divide_atoms(rank, size, centers);
         const std::vector<Site> v_sites = RI::Divide_Atoms::divide_atoms(0, 1, centers, v_period_);
-        const TensorBlocks vs = cv_.cal_Vs(cell_, local_centers, v_sites, {{"writable_Vws", true}});
+        const TensorBlocks vs = cv_->cal_Vs(cell_, local_centers, v_sites, {{"writable_Vws", true}});
         GradientBlocks dvs;
         if (derivatives)
         {
-            dvs = cv_.cal_dVs(cell_, local_centers, v_sites, {{"writable_dVws", true}});
+            dvs = cv_->cal_dVs(cell_, local_centers, v_sites, {{"writable_dVws", true}});
         }
         const std::vector<Site> c_sites = RI::Divide_Atoms::divide_atoms(0, 1, centers, c_period_);
         const std::map<std::string, bool> flags = {{"cal_dC", derivatives}, {"writable_Cws", true},
             {"writable_dCws", true}, {"writable_Vws", false}, {"writable_dVws", false}};
-        const std::pair<TensorBlocks, GradientBlocks> cs = cv_.cal_Cs_dCs(cell_, local_centers, c_sites, flags);
+        const std::pair<TensorBlocks, GradientBlocks> cs = cv_->cal_Cs_dCs(cell_, local_centers, c_sites, flags);
         return py::make_tuple(
             views(cs.first, images), views(vs, images), gradients(cs.second, images), gradients(dvs, images));
     }
@@ -237,7 +270,8 @@ class RIIntegrator
     std::vector<Atom> atoms_;
     UnitCell cell_;
     Exx_Info_RI info_;
-    LRI_CV<double> cv_;
+    std::unique_ptr<LRI_CV<double>> cv_ = std::make_unique<LRI_CV<double>>();
+    std::size_t shared_table_bytes_ = 0;
     Image c_period_;
     Image v_period_;
 };
@@ -248,6 +282,8 @@ PYBIND11_MODULE(_ri, module)
     py::class_<RIIntegrator>(module, "_RIIntegrator")
         .def(py::init<const std::array<double, 9> &, const std::vector<int> &, const std::vector<std::string> &,
                       const std::vector<std::string> &, bool, double, const std::string &, double, double, double,
-                      double, double, double, double, double>())
+                      double, double, double, double, double, const py::object &>())
+        .def_property_readonly("shared_table_bytes", &RIIntegrator::shared_table_bytes)
+        .def("close", &RIIntegrator::close)
         .def("compute", &RIIntegrator::compute);
 }

@@ -6,7 +6,7 @@
 #include <functional>
 #include <memory>
 
-#ifdef __MPI
+#if defined(__MPI) || defined(ABACUS_MPI_SHARED_MEMORY)
 #include <mpi.h>
 #endif
 
@@ -34,7 +34,7 @@ class SharedDoubleBuffer
     std::size_t size_ = 0;
     int node_rank_ = 0;
     int node_size_ = 1;
-#ifdef __MPI
+#if defined(__MPI) || defined(ABACUS_MPI_SHARED_MEMORY)
     MPI_Comm node_comm_ = MPI_COMM_NULL;
     MPI_Win window_ = MPI_WIN_NULL;
 #endif
@@ -46,9 +46,12 @@ class SharedMemoryContext
 {
   public:
     SharedMemoryContext() = default;
-#ifdef __MPI
+#if defined(__MPI) || defined(ABACUS_MPI_SHARED_MEMORY)
     explicit SharedMemoryContext(const MPI_Comm parent) : parent_(parent) {}
 #endif
+    // Total bytes published by this context on the local node, excluding private fallbacks.
+    std::size_t shared_bytes() const { return shared_bytes_; }
+
     // Collective over the supplied communicator. The callback fills count
     // doubles on one rank per node; the returned buffer is already published.
     // The callback receives nullptr to use the caller's existing private storage
@@ -67,9 +70,10 @@ class SharedMemoryContext
         const std::function<void(double*, int, int)>& initialize) const;
 
   private:
+    mutable std::size_t shared_bytes_ = 0;
     std::shared_ptr<SharedDoubleBuffer> allocate(const std::size_t count,
                                                 const std::uint64_t layout) const;
-#ifdef __MPI
+#if defined(__MPI) || defined(ABACUS_MPI_SHARED_MEMORY)
     MPI_Comm parent_ = MPI_COMM_NULL;
 #endif
 };

@@ -68,7 +68,7 @@ s_gamma = grid.local_matrix(np.ones(mesh))
 | [`pyabacus.ModuleRI`](https://maki49.github.io/pyabacus-int/ri.html) | Use |
 | --- | --- |
 | `generate_ri_integrals` | Compute fitting coefficients `C`, Coulomb matrices `V` and their Cartesian derivatives for HF or HSE |
-| `RIIntegrator.compute` | Reuse radial tables across ionic steps at fixed lattice |
+| `RIIntegrator`, `RIIntegrator.compute` | Reuse radial tables across ionic steps and pass `comm` to share them within each node |
 
 With RI enabled, compute the screened interaction for H₂ and select the interatomic Coulomb block in the home cell.
 

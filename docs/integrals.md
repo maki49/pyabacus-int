@@ -144,8 +144,8 @@ operator. The optional auxiliary files extend the on-site PCA basis. NumPy
 arrays share the native RI tensor storage and outlive the integral calculation.
 Pass `derivatives=False` for TDA energies to omit the gradient blocks.
 
-For successive ionic steps at fixed lattice, tabulate the radial integrals once
-per process. Each call fits the current geometry and returns independent tensor
+For successive ionic steps at fixed lattice, tabulate the radial integrals once.
+Each call fits the current geometry and returns independent tensor
 views. Construct a new integrator when the lattice, atom species or ordering,
 basis files, kernel or tabulation settings change. The lattice volume also
 enters the Spencer cutoff for HF.
@@ -158,7 +158,28 @@ for sites in (positions, positions + [[0., 0., 0.], [0.01, 0., 0.]]):
     C, V, dC, dV = fit.compute(sites)
 ```
 
-For distributed fitting, pass `partition=(comm.rank, comm.size)` to
-`RIIntegrator.compute` or `generate_ri_integrals`. Each process tabulates its
-radial basis. It returns only the blocks for its assigned first atoms,
-including their derivatives. Empty partitions return empty dictionaries.
+### Sharing RI tables with MPI
+
+Pass an mpi4py intracommunicator to `RIIntegrator` to build one copy of the
+radial tables and their derivatives per shared-memory node. All members enter
+and leave the context in the same order with identical lattice, species,
+orbital and auxiliary file contents, kernel and settings. Use the same MPI
+runtime for mpi4py and the installed wheel.
+
+```python
+from mpi4py.MPI import COMM_WORLD as comm
+from pyabacus.ModuleRI import RIIntegrator
+
+with RIIntegrator(lattice, species, orbital_files, kernel="hse", lcao_ecut=10, comm=comm) as fit:
+    C, V, dC, dV = fit.compute(positions, partition=(comm.rank, comm.size))
+```
+
+`fit.shared_table_bytes` reports the shared allocation on the local node.
+Omitting `comm` or running alone on a node gives private tables and zero
+shared bytes. Outside a `with` block, call `fit.close()` on all participating
+ranks before MPI finalization. Returned arrays remain valid after closing.
+
+Each `compute` is local. By default it returns all blocks on the calling
+rank. The optional `partition=(rank, size)` on `compute` or
+`generate_ri_integrals` distributes the blocks by first atom, including their
+derivatives. Empty partitions return empty dictionaries.

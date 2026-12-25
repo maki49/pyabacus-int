@@ -138,6 +138,18 @@ def test_disjoint_partitions():
                 np.testing.assert_allclose(value, ref[key], atol=1e-11)
 
 
+def _tensor_groups(result):
+    c, v, dc, dv = result
+    return (c, v, *dc, *dv)
+
+
+def _assert_blocks_close(result, reference):
+    for actual, expected in zip(result, reference):
+        assert actual.keys() == expected.keys()
+        for key in expected:
+            np.testing.assert_allclose(actual[key], expected[key], atol=1e-11, rtol=1e-11)
+
+
 def test_reuse_across_ionic_steps():
     lattice = 20*np.eye(3)
     sites = np.array([[0., 0., 0.], [2., .3, 0.]])
@@ -147,17 +159,7 @@ def test_reuse_across_ionic_steps():
                        lcao_dk=.03, kmesh_times=2, rmesh_times=1)
     lattice[:] = 0.  # The integrator owns its fixed lattice.
 
-    def blocks(result):
-        c, v, dc, dv = result
-        return (c, v, *dc, *dv)
-
-    def compare(result, reference):
-        for actual, expected in zip(result, reference):
-            assert actual.keys() == expected.keys()
-            for key in expected:
-                np.testing.assert_allclose(actual[key], expected[key], atol=1e-11, rtol=1e-11)
-
-    original = blocks(fit.compute(sites))
+    original = _tensor_groups(fit.compute(sites))
     snapshot = [{k: v.copy() for k, v in group.items()} for group in original]
     # Other instances may rebuild the shared Bessel workspace with different meshes.
     other = RIIntegrator(20*np.eye(3), [0, 0], [ORBITAL], kernel="hse", lcao_ecut=12,
@@ -165,15 +167,84 @@ def test_reuse_across_ionic_steps():
     alternate = other.compute(sites)
     assert not np.allclose(alternate[1][0, 1, (0, 0, 0)], original[1][0, 1, (0, 0, 0)])
     for derivatives in (False, True):
-        expected = blocks(hydrogen_pair(moved, "hf", derivatives))
+        expected = _tensor_groups(hydrogen_pair(moved, "hf", derivatives))
         assert expected[0].keys() != original[0].keys()
-        compare(blocks(fit.compute(moved, derivatives=derivatives)), expected)
+        _assert_blocks_close(_tensor_groups(fit.compute(moved, derivatives=derivatives)), expected)
     with pytest.raises(ValueError, match="positions"):
         fit.compute(sites[:1])
     with pytest.raises(ValueError, match="partition"):
         fit.compute(moved, partition=(2, 2))
     with pytest.raises(ValueError, match="translation"):
         fit.compute([[1., 2., 3.], [1e14, 0., 0.]])
-    compare(blocks(fit.compute(sites)), snapshot)
+    _assert_blocks_close(_tensor_groups(fit.compute(sites)), snapshot)
     del fit
-    compare(original, snapshot)
+    _assert_blocks_close(original, snapshot)
+
+
+def test_singleton_and_private_tables():
+    MPI = pytest.importorskip("mpi4py.MPI")
+    args = (20*np.eye(3), [0, 0], [ORBITAL])
+    settings = dict(kernel="hf", lcao_ecut=10, lcao_dk=.03, kmesh_times=2, rmesh_times=1)
+    sites = [[0., 0., 0.], [2., .3, 0.]]
+    with RIIntegrator(*args, **settings) as private:
+        assert private.shared_table_bytes == 0
+        expected = _tensor_groups(private.compute(sites))
+    with RIIntegrator(*args, **settings, comm=MPI.COMM_SELF) as local:
+        assert local.shared_table_bytes == 0
+        _assert_blocks_close(_tensor_groups(local.compute(sites)), expected)
+    with pytest.raises(ValueError, match="intracommunicator"):
+        RIIntegrator(*args, **settings, comm=MPI.COMM_NULL)
+    with pytest.raises(TypeError, match="mpi4py"):
+        RIIntegrator(*args, **settings, comm=0)
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_shared_radial_tables(split):
+    MPI = pytest.importorskip("mpi4py.MPI")
+    world = MPI.COMM_WORLD
+    if world.size < (4 if split else 2):
+        pytest.skip("requires multiple MPI ranks per group")
+    # Different kernels in simultaneous subgroups expose accidental use of COMM_WORLD.
+    color = world.rank % 2 if split else 0
+    comm = world.Split(color, -world.rank)
+    node = comm.Split_type(MPI.COMM_TYPE_SHARED)
+    try:
+        args = (20*np.eye(3), [0, 1], [ORBITAL.with_name("Si_dojo_6au_sz.orb"), ORBITAL])
+        settings = dict(kernel="hf" if color else "hse", lcao_ecut=10,
+                        lcao_dk=.03, kmesh_times=2, rmesh_times=1)
+        sites = np.array([[0., 0., 0.], [2., .3, .2]])
+        moved = sites + [[0., 0., 0.], [.1, -.2, 0.]]
+        part = (comm.rank, comm.size)
+        with RIIntegrator(*args, **settings) as private:
+            full = _tensor_groups(private.compute(sites))
+            local = _tensor_groups(private.compute(moved, partition=part))
+        with RIIntegrator(*args, **settings, comm=comm) as fit:
+            sizes = node.allgather(fit.shared_table_bytes)
+            assert len(set(sizes)) == 1
+            assert (sizes[0] > 0) == (node.size > 1)
+            # Sharing does not select a partition or make compute collective.
+            if comm.rank == 0:
+                retained = _tensor_groups(fit.compute(sites))
+            _assert_blocks_close(_tensor_groups(fit.compute(moved, partition=part)), local)
+        assert fit.shared_table_bytes == 0
+        fit.close()
+        with pytest.raises(RuntimeError, match="closed"):
+            fit.compute(sites)
+        if comm.rank == 0:
+            _assert_blocks_close(retained, full)
+    finally:
+        node.Free()
+        comm.Free()
+
+
+def test_collective_validation_before_sharing():
+    MPI = pytest.importorskip("mpi4py.MPI")
+    comm = MPI.COMM_WORLD
+    if comm.size < 2:
+        pytest.skip("requires multiple MPI ranks")
+    settings = dict(kernel="hse", lcao_ecut=10, comm=comm)
+    # Different screening lengths produce identical table layouts.
+    with pytest.raises(ValueError, match="must agree"):
+        RIIntegrator(20*np.eye(3), [0], [ORBITAL], omega=.11 + .01*comm.rank, **settings)
+    with pytest.raises(ValueError, match="rank 0"):
+        RIIntegrator(20*np.eye(3), [0], [] if comm.rank == 0 else [ORBITAL], **settings)

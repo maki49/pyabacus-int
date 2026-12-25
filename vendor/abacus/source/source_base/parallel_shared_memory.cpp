@@ -9,7 +9,7 @@
 namespace Parallel_Common
 {
 
-#ifdef __MPI
+#if defined(__MPI) || defined(ABACUS_MPI_SHARED_MEMORY)
 namespace
 {
 void check_shared_call(const int status, const char* operation, const MPI_Comm comm)
@@ -60,7 +60,7 @@ std::shared_ptr<const SharedDoubleBuffer> SharedMemoryContext::build_parallel(
     catch (const std::exception& error)
     {
         std::cerr << "Shared buffer initializer failed: " << error.what() << std::endl;
-#ifdef __MPI
+#if defined(__MPI) || defined(ABACUS_MPI_SHARED_MEMORY)
         MPI_Abort(parent_, MPI_ERR_OTHER);
 #endif
         std::abort();
@@ -68,19 +68,20 @@ std::shared_ptr<const SharedDoubleBuffer> SharedMemoryContext::build_parallel(
     catch (...)
     {
         std::cerr << "Shared buffer initializer failed with an unknown exception" << std::endl;
-#ifdef __MPI
+#if defined(__MPI) || defined(ABACUS_MPI_SHARED_MEMORY)
         MPI_Abort(parent_, MPI_ERR_OTHER);
 #endif
         std::abort();
     }
     storage->publish();
+    shared_bytes_ += storage->size() * sizeof(double);
     return storage;
 }
 
 std::shared_ptr<SharedDoubleBuffer> SharedMemoryContext::allocate(const std::size_t count,
                                                                 const std::uint64_t layout) const
 {
-#ifdef __MPI
+#if defined(__MPI) || defined(ABACUS_MPI_SHARED_MEMORY)
     if (parent_ == MPI_COMM_NULL)
     {
         return nullptr;
@@ -148,7 +149,7 @@ std::shared_ptr<SharedDoubleBuffer> SharedMemoryContext::allocate(const std::siz
 
 void SharedDoubleBuffer::publish() const
 {
-#ifdef __MPI
+#if defined(__MPI) || defined(ABACUS_MPI_SHARED_MEMORY)
     int status = MPI_Win_sync(window_);
     check_shared_call(status, "MPI_Win_sync before publication", node_comm_);
     status = MPI_Barrier(node_comm_);
@@ -160,7 +161,7 @@ void SharedDoubleBuffer::publish() const
 
 SharedDoubleBuffer::~SharedDoubleBuffer()
 {
-#ifdef __MPI
+#if defined(__MPI) || defined(ABACUS_MPI_SHARED_MEMORY)
     if (window_ != MPI_WIN_NULL)
     {
         int finalized = 0;
@@ -168,7 +169,13 @@ SharedDoubleBuffer::~SharedDoubleBuffer()
         if (finalized)
         {
             std::cerr << "Shared window outlived MPI; release buffer owners before finalization" << std::endl;
+#ifdef ABACUS_MPI_SHARED_MEMORY
+            // Python can still collect objects after an explicit MPI.Finalize().
+            // Neither the window nor its communicator can be freed at this point.
+            return;
+#else
             std::abort();
+#endif
         }
         int status = MPI_Win_unlock_all(window_);
         check_shared_call(status, "MPI_Win_unlock_all", node_comm_);

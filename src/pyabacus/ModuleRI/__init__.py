@@ -1,6 +1,7 @@
 """ABACUS localized resolution-of-the-identity integrals."""
 from operator import index
 from pathlib import Path
+from weakref import finalize
 
 import numpy as np
 
@@ -15,48 +16,115 @@ def _partition_indices(partition):
     return rank, size
 
 
+def _shared_inputs(comm, prepare):
+    from hashlib import sha256
+    from mpi4py import MPI
+
+    if not isinstance(comm, MPI.Comm):
+        raise TypeError("comm must be an mpi4py communicator")
+    if not MPI.Is_initialized() or MPI.Is_finalized():
+        raise RuntimeError("RI sharing requires an active MPI runtime")
+    if not comm or comm.Is_inter():
+        raise ValueError("comm must be a valid MPI intracommunicator")
+    if comm.size == 1:
+        return prepare()
+
+    # The native layout check only compares dimensions. Equal-sized tables
+    # can contain different numbers, e.g. for different HSE screening lengths.
+    # Compare file contents so that node-local copies need not use the same path.
+    try:
+        args = prepare()
+        lattice, species, files, aux, settings = args
+        basis = tuple(sha256(Path(f).read_bytes()).digest() for f in files + aux)
+        atoms = sha256(np.ascontiguousarray(species, dtype=np.int64)).digest()
+        signature = (tuple(lattice.flat), atoms, len(files), basis, settings)
+        error = None
+    except Exception as exc:
+        # Everyone must finish validation before anyone enters MPI_Win_allocate_shared.
+        signature, error = None, str(exc)
+
+    checks = comm.allgather((signature, error))
+    for rank, (_, message) in enumerate(checks):
+        if message is not None:
+            raise ValueError(f"invalid RI inputs on rank {rank}: {message}")
+    if any(other != signature for other, _ in checks):
+        raise ValueError("RI table inputs must agree across the communicator")
+    return args
+
+
 class RIIntegrator:
     """Tabulate native RI for a fixed row lattice, atom order, basis and Coulomb kernel.
 
     Lattice rows are in bohr. The zero-based species indices refer to orbital_files.
-    Each process owns its tables, including those used for Cartesian derivatives.
+    By default each process owns private tables and construction requires no MPI.
+    With an mpi4py intracommunicator, all ranks construct the integrator with
+    identical inputs. Ranks on each node build and share the radial tables
+    and their derivatives. A lone rank on a node uses private storage.
+
+    Use a with statement or call close() in the same order on all participating
+    ranks before MPI finalization. The comm argument only controls tabulation.
+    Use partition in compute() to distribute the resulting tensor blocks.
     """
 
     def __init__(self, lattice, species, orbital_files, *, kernel, lcao_ecut,
                  omega=0.11, singularity_correction=None, lcao_dk=0.01,
                  lcao_dr=0.01, lcao_rmax=30.0, kmesh_times=4.0, rmesh_times=None,
-                 pca_threshold=1e-4, cs_inv_thr=-1.0, auxiliary_files=()):
-        files = [str(Path(f).resolve(strict=True)) for f in orbital_files]
-        aux = [str(Path(f).resolve(strict=True)) for f in auxiliary_files]
-        if not files or (aux and len(aux) != len(files)):
-            raise ValueError("provide one orbital file and optionally one auxiliary file per species")
-        if any(not Path(f).is_file() for f in files + aux):
-            raise ValueError("orbital and auxiliary paths must be files")
-        lattice, _ = cell_lattice(lattice)
-        species = cell_species(species, len(files))
-        if kernel not in ("hf", "hse"):
-            raise ValueError("kernel must be hf or hse")
-        if singularity_correction is None:
-            singularity_correction = "spencer" if kernel == "hf" else "limits"
-        if singularity_correction not in ("spencer", "limits"):
-            raise ValueError("supported two-center singularity corrections are spencer and limits")
-        if lcao_dr != 0.01:
-            raise ValueError("native Center2_Orb RI interpolation requires lcao_dr=0.01 bohr")
-        if rmesh_times is None:
-            rmesh_times = 5.0 if kernel == "hf" else 1.5
-        meshes = [lcao_ecut, lcao_dk, lcao_dr, lcao_rmax, kmesh_times, rmesh_times]
-        if not all(np.isfinite(x) and x > 0 for x in meshes) or min(kmesh_times, rmesh_times) < 1:
-            raise ValueError("mesh settings must be positive and mesh multipliers at least one")
-        if not np.isfinite([cs_inv_thr, pca_threshold, omega]).all() or not 0 <= pca_threshold < 1:
-            raise ValueError("provide finite RI kernel parameters and 0 <= pca_threshold < 1")
-        if kernel == "hse" and omega <= 0:
-            raise ValueError("HSE requires positive omega in inverse bohr")
-        self._lattice = lattice.copy()
-        self._natoms = len(species)
-        self._native = _RIIntegrator(
-            self._lattice.ravel(), species, files, aux, kernel == "hse", omega,
-            singularity_correction, *meshes, pca_threshold, cs_inv_thr,
-        )
+                 pca_threshold=1e-4, cs_inv_thr=-1.0, auxiliary_files=(), comm=None):
+        def prepare():
+            files = [str(Path(f).resolve(strict=True)) for f in orbital_files]
+            aux = [str(Path(f).resolve(strict=True)) for f in auxiliary_files]
+            if not files or (aux and len(aux) != len(files)):
+                raise ValueError("provide one orbital file and optionally one auxiliary file per species")
+            if any(not Path(f).is_file() for f in files + aux):
+                raise ValueError("orbital and auxiliary paths must be files")
+            cell, _ = cell_lattice(lattice)
+            types = cell_species(species, len(files))
+            if kernel not in ("hf", "hse"):
+                raise ValueError("kernel must be hf or hse")
+            correction = singularity_correction
+            if correction is None:
+                correction = "spencer" if kernel == "hf" else "limits"
+            if correction not in ("spencer", "limits"):
+                raise ValueError("supported two-center singularity corrections are spencer and limits")
+            if lcao_dr != 0.01:
+                raise ValueError("native Center2_Orb RI interpolation requires lcao_dr=0.01 bohr")
+            extension = rmesh_times
+            if extension is None:
+                extension = 5.0 if kernel == "hf" else 1.5
+            meshes = [lcao_ecut, lcao_dk, lcao_dr, lcao_rmax, kmesh_times, extension]
+            if not all(np.isfinite(x) and x > 0 for x in meshes) or min(kmesh_times, extension) < 1:
+                raise ValueError("mesh settings must be positive and mesh multipliers at least one")
+            if not np.isfinite([cs_inv_thr, pca_threshold, omega]).all() or not 0 <= pca_threshold < 1:
+                raise ValueError("provide finite RI kernel parameters and 0 <= pca_threshold < 1")
+            if kernel == "hse" and omega <= 0:
+                raise ValueError("HSE requires positive omega in inverse bohr")
+            settings = (kernel == "hse", omega, correction, *meshes, pca_threshold, cs_inv_thr)
+            return cell, types, files, aux, settings
+
+        args = prepare() if comm is None else _shared_inputs(comm, prepare)
+        cell, types, files, aux, settings = args
+        self._lattice = cell.copy()
+        self._natoms = len(types)
+        self._native = _RIIntegrator(self._lattice.ravel(), types, files, aux, *settings, comm)
+        # Release even module-level instances before mpi4py finalizes MPI.
+        self._close = finalize(self, self._native.close)
+
+    @property
+    def shared_table_bytes(self):
+        """Bytes of radial tables shared on this node, zero for private or closed tables."""
+        return self._native.shared_table_bytes
+
+    def close(self):
+        """Release the tables collectively when shared. Previously returned arrays remain valid."""
+        self._close()
+
+    def __enter__(self):
+        if not self._close.alive:
+            raise RuntimeError("RIIntegrator is closed")
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self.close()
 
     def compute(self, positions, *, derivatives=True, partition=(0, 1)):
         """Fit C, V and optional dC, dV at new Cartesian positions in bohr.

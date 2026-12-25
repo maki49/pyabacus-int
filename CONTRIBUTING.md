@@ -20,11 +20,13 @@ OMP_NUM_THREADS=1 python -m pytest -q -rs
 
 ## Localized RI and CUDA
 
-For all three integral modules, add MPI, cereal with its CMake config and the
+For all three integral modules, add MPI 3 or later, cereal with its CMake config and the
 LibRI and LibComm headers. Pass the roots containing `include/RI` and
 `include/Comm`. The ABACUS find modules can fetch these two libraries when
 their paths are omitted. Set `CMAKE_PREFIX_PATH` for a nonstandard cereal
 installation. The RI configuration needs a C++14-capable compiler.
+For shared RI tables, use mpi4py with the same MPI implementation as the
+wheel. Private RI fits do not import mpi4py or initialize MPI.
 
 ```sh
 python -m pip install '.[test,mpi]' \

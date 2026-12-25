@@ -2,6 +2,7 @@ set(lcao_dir "${ABACUS_SOURCE_DIR}/source_lcao")
 set(ri_dir "${lcao_dir}/module_ri")
 add_library(
   riperiodic SHARED
+  ${BASE_PATH}/parallel_shared_memory.cpp
   ${lcao_dir}/center2orb.cpp
   ${lcao_dir}/center2orb_orb11.cpp
   ${lcao_dir}/center2orb_orb21.cpp
@@ -21,6 +22,9 @@ add_library(
   ${ri_dir}/smooth_cut_coulomb.cpp)
 # The RI tables use the CPU two-center backend independently of the Gint device.
 target_link_libraries(riperiodic PUBLIC naopack LibRI::LibRI)
+# Enable MPI windows only in RI. Other ABACUS modules must keep their serial
+# code paths so that reading orbitals never requires MPI_COMM_WORLD.
+target_compile_definitions(riperiodic PUBLIC ABACUS_MPI_SHARED_MEMORY)
 if(TARGET OpenMP::OpenMP_CXX)
   target_link_libraries(riperiodic PRIVATE OpenMP::OpenMP_CXX)
 endif()

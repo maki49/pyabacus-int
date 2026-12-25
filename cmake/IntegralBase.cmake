@@ -47,7 +47,6 @@ add_library(
   ${BASE_PATH}/tool_title.cpp
   ${BASE_PATH}/ylm.cpp
   ${BASE_PATH}/parallel_common.cpp
-  ${BASE_PATH}/parallel_shared_memory.cpp
   ${BASE_PATH}/parallel_cell.cpp
   ${BASE_PATH}/parallel_global.cpp
   ${BASE_PATH}/parallel_comm.cpp

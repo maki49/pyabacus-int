@@ -47,9 +47,10 @@ maki49 refreshed the selected native sources to ABACUS develop
 [`f62bec1eca1279a503fa831a0c197c45dcffc7e3`](https://github.com/deepmodeling/abacus-develop/tree/f62bec1eca1279a503fa831a0c197c45dcffc7e3).
 RI now evaluates same-center overlaps directly at the origin for auxiliary
 basis PCA and sizes the Bessel tables to cover the longest radial mesh.
-The upstream code for building shared tables across node ranks is included.
-The Python integrator still builds private tables so that its constructor
-can run independently on each rank.
+The standalone build enables MPI windows specifically for the RI library.
+The local adapter passes an optional communicator to the upstream shared
+table builder and reports the bytes shared on each node. Without a
+communicator each rank still constructs private tables independently.
 
 Gint now labels each orbital image by its physical lattice translation.
 maki49 adapted CPU and CUDA packed matrix access and Python grid sampling
