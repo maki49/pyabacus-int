@@ -158,6 +158,13 @@ for sites in (positions, positions + [[0., 0., 0.], [0.01, 0., 0.]]):
     C, V, dC, dV = fit.compute(sites)
 ```
 
+Use `fit.auxiliary_indices(itype)` for the final per-species auxiliary basis.
+Each read-only row gives the zero-based species, angular momentum, radial
+copy within that shell and signed magnetic number. The row index is the local
+auxiliary index of the first atom in `C` or either atom in `V`. The labels
+include any additional files and reflect the actual PCA threshold. They are
+independent of the partition passed to `compute`.
+
 ### Sharing RI tables with MPI
 
 Pass an mpi4py intracommunicator to `RIIntegrator` to build one copy of the

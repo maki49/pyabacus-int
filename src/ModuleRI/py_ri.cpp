@@ -2,6 +2,7 @@
 
 #include "source_base/parallel_shared_memory.h"
 #include "source_base/sph_bessel_recursive.h"
+#include "source_basis/module_ao/elem_basis_idx_orb.h"
 #include "source_basis/module_nao/two_center_bundle.h"
 #include "source_lcao/module_ri/conv_coulomb_pot_k.h"
 #include "source_lcao/module_ri/exx_abfs_ctor_orbs.h"
@@ -193,6 +194,25 @@ class RIIntegrator
             abfs = Exx_Abfs::IO::construct_abfs(abfs, orb, extra_aux, kmesh_times);
         }
         Ctor::filter_empty_orbs(abfs);
+        // Use the same native L,N,M -> tensor-axis index as LRI_CV::set_orbitals.
+        // Extra functions and PCA filtering can change every radial multiplicity.
+        namespace Basis = ModuleBase::Element_Basis_Index;
+        const auto axes = Basis::construct_index(Basis::construct_range(abfs));
+        for (const auto &axis : axes)
+        {
+            indices_.emplace_back(axis.count_size);
+            for (std::size_t l = 0; l < axis.size(); ++l)
+            {
+                for (std::size_t n = 0; n < axis[l].N; ++n)
+                {
+                    for (std::size_t slot = 0; slot < axis[l].M; ++slot)
+                    {
+                        const int m = static_cast<int>((slot + 1) / 2) * (slot % 2 ? 1 : -1);
+                        indices_.back()[axis[l][n][slot]] = {static_cast<int>(l), static_cast<int>(n), m};
+                    }
+                }
+            }
+        }
         using Type = Conv_Coulomb_Pot_K::Coulomb_Type;
         const Type type = screened ? Type::Erfc : Type::Fock;
         CoulombParam params;
@@ -234,6 +254,11 @@ class RIIntegrator
         shared_table_bytes_ = 0;
     }
 
+    const std::vector<std::array<int, 3>> &auxiliary_indices(std::size_t type) const
+    {
+        return indices_.at(type);
+    }
+
     py::tuple compute(const std::vector<Point> &positions, const std::vector<Point> &fractional,
                       bool derivatives, int rank, int size)
     {
@@ -266,6 +291,7 @@ class RIIntegrator
     }
 
   private:
+    std::vector<std::vector<std::array<int, 3>>> indices_;
     // The cell borrows atoms_. The native interpolators borrow cell_.lat0 and info_.
     std::vector<Atom> atoms_;
     UnitCell cell_;
@@ -285,5 +311,6 @@ PYBIND11_MODULE(_ri, module)
                       double, double, double, double, double, const py::object &>())
         .def_property_readonly("shared_table_bytes", &RIIntegrator::shared_table_bytes)
         .def("close", &RIIntegrator::close)
+        .def("auxiliary_indices", &RIIntegrator::auxiliary_indices)
         .def("compute", &RIIntegrator::compute);
 }
