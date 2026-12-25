@@ -306,8 +306,8 @@ NativeGrid::ImageMap NativeGrid::sampling_images() const
         const int i = original_atoms_[iat];
         for (const std::pair<const Vec3i, ModuleGint::GintAtom> &entry : info_->get_atom_images(iat))
         {
-            // Gint labels the cell of the grid relative to the wrapped atom.
-            const Vec3i translation = -entry.first - shifts_[i];
+            // Express the physical AO image relative to the original input position.
+            const Vec3i translation = entry.first - shifts_[i];
             images.emplace(std::make_pair(i, translation), &entry.second);
         }
     }
@@ -335,7 +335,7 @@ std::vector<bool> NativeGrid::sampled_blocks() const
                 {
                     continue;
                 }
-                const Vec3i r = atoms[i]->get_R() - atoms[j]->get_R();
+                const Vec3i r = atoms[j]->get_R() - atoms[i]->get_R();
                 const int iat = atoms[i]->get_iat();
                 const int jat = atoms[j]->get_iat();
                 const std::ptrdiff_t offset = dm_layout.find_matrix_offset(iat, jat, r);

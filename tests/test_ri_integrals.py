@@ -49,6 +49,27 @@ def test_relative_cartesian_derivative(kernel):
         np.testing.assert_allclose(original[key], moved[0, 1, (-1, 0, 0)], atol=1e-11)
 
 
+def test_same_center_pca_with_p_orbitals():
+    # The Si s and p orbitals generate auxiliary s, p and d shells.
+    c, v, _, _ = generate_ri_integrals(
+        20 * np.eye(3), [[0., 0., 0.], [2., .3, .2]], [0, 1],
+        [ORBITAL.with_name("Si_dojo_6au_sz.orb"), ORBITAL], kernel="hse",
+        lcao_ecut=10, lcao_dk=.03, kmesh_times=2, rmesh_times=1, derivatives=False,
+    )
+    # Compare fitted (Si H | Si H) integrals with the general overlap path
+    # at ABACUS 09b6f95e2. Contracting both centers cancels PCA eigenvector signs.
+    origin = (0, 0, 0)
+    coeff = np.vstack([c[0, 1, origin][:, :, 0], c[1, 0, origin][:, 0, :]])
+    metric = np.block([[v[i, j, origin] for j in range(2)] for i in range(2)])
+    expected = [
+        [ .14915446304672,  .01490515708236, -.14905157082363, -.02235773562354],
+        [ .01490515708236,  .02237443102738, -.01442381430170, -.00216357214525],
+        [-.14905157082363, -.01442381430170,  .16517019261417,  .02163572145254],
+        [-.02235773562354, -.00216357214525,  .02163572145254,  .02417740781510],
+    ]
+    np.testing.assert_allclose(coeff.T @ metric @ coeff, expected, rtol=1e-9, atol=1e-11)
+
+
 @pytest.mark.parametrize("kernel, correction, keep_diagonal", [
     ("hf", None, False), ("hf", "limits", True), ("hse", None, True),
 ])

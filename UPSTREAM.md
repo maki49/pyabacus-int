@@ -41,6 +41,31 @@ the integral modules. The [standalone base target](cmake/IntegralBase.cmake)
 omits SCF mixing, optimizers, solver parallel setup and output utilities.
 The snapshot keeps the upstream base build file for comparison during syncs.
 
+## Snapshot update on 2026-12-25
+
+maki49 refreshed the selected native sources to ABACUS develop
+[`f62bec1eca1279a503fa831a0c197c45dcffc7e3`](https://github.com/deepmodeling/abacus-develop/tree/f62bec1eca1279a503fa831a0c197c45dcffc7e3).
+RI now evaluates same-center overlaps directly at the origin for auxiliary
+basis PCA and sizes the Bessel tables to cover the longest radial mesh.
+The upstream code for building shared tables across node ranks is included.
+The Python integrator still builds private tables so that its constructor
+can run independently on each rank.
+
+Gint now labels each orbital image by its physical lattice translation.
+maki49 adapted CPU and CUDA packed matrix access and Python grid sampling
+to keep the public block translation equal to the column image minus the
+row image. The file selection and license terms are unchanged. The local
+copy of `ndarray.h` retains its original copyright notice.
+
+Verified the default CPU wheel, RI with both oneMKL and FFTW/OpenBLAS,
+and RI with CUDA 12.6 Gint on a Tesla V100. Each configuration passed
+serial and distributed checks with four MPI ranks and two OpenMP threads
+per rank. The GPU check shared one V100 and three CPU cores across the
+ranks. The installed CPU libraries also passed the upstream private-table
+and origin-overlap tests. HF and HSE coefficients, Coulomb matrices and
+their derivatives matched the previous snapshot for Si–H, water and
+primitive silicon.
+
 ## Upstream license records
 
 The [root license](https://github.com/deepmodeling/abacus-develop/blob/09b6f95e2959bac057b56d43041ad04c9c43ed04/LICENSE)
