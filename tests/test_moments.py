@@ -1,0 +1,45 @@
+"""Cartesian moments between AOs and nonlocal projectors."""
+from pathlib import Path
+
+import numpy as np
+import pytest
+from pyabacus.ModuleNAO import RadialCollection, TwoCenterIntegrator
+
+DATA = Path(__file__).parent / 'PP_ORB'
+
+
+def test_relative_moments():
+    a = RadialCollection()
+    a.build(1, [str(DATA / "H_gga_6au_60Ry_1s.orb")], "o")
+    a.set_uniform_grid(True, 601, 12., "i", True)
+    labels = a.orbital_indices(0)
+    d = np.array([[0., 0., 0.], [.4, -.8, .6], [0., 0., 1.6]])
+    table = TwoCenterIntegrator()
+    table.tabulate(a, a, "S", 601, 12., with_first_moment=True)
+    s, x = table.first_moment_batch(labels, labels, d)
+    # The product of identical s orbitals is even about their midpoint.
+    np.testing.assert_allclose(x, s[..., None]*d[:, None, None, :]/2, atol=1e-8)
+    np.testing.assert_array_equal(s, table.calculate_batch(labels, labels, d)[0])
+    assert table.first_moment_batch(labels[:0], labels, d)[1].shape == (3, 0, 1, 3)
+    table.tabulate(a, a, "T", 601, 12.)
+    with pytest.raises(ValueError):
+        table.first_moment_batch(labels, labels, d)
+    with pytest.raises(ValueError):
+        table.tabulate(a, a, "T", 601, 12., with_first_moment=True)
+
+
+def test_projector_moments():
+    a = RadialCollection()
+    b = RadialCollection()
+    a.build(1, [str(DATA / "Si_gga_6au_100Ry_2s2p1d.orb")], "o")
+    b.build_projectors([DATA / "Si_ONCV_PBE-1.0.upf"])
+    for basis in (a, b):
+        basis.set_uniform_grid(True, 601, 12., "i", True)
+    table = TwoCenterIntegrator()
+    table.tabulate(a, b, "S", 601, 12., with_first_moment=True)
+    left, right = a.orbital_indices(0), b.orbital_indices(0)
+    d = np.array([[0., 0., 0.], [.4, .5, .6]])
+    s, x = table.first_moment_batch(left, right, d)
+    np.testing.assert_allclose(x[0, 0, 0], 0., atol=1e-13)
+    assert np.linalg.norm(x[0]) > 1e-3
+    np.testing.assert_allclose(table.first_moment_batch(left[::-2], right, d)[1], x[:, ::-2])

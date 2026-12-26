@@ -8,6 +8,7 @@ from operator import index
 
 import numpy as np
 from numpy.typing import NDArray
+from . import _weighted
 from ._projectors import read_projectors, ProjectorInfo
 from pyabacus.ModuleBase import SphericalBesselTransformer
 from typing import overload, List, Tuple
@@ -34,6 +35,7 @@ class RadialCollection(_RadialCollection):
         Load one file per species in ``file_list`` order.
         Use ``ftype="o"`` for ABACUS orbital files.
         """
+        self._moment_basis = None
         super().build(nfile, file_list, ftype)
 
     def orbital_indices(self, itype):
@@ -58,6 +60,7 @@ class RadialCollection(_RadialCollection):
         if not decoded:
             raise ValueError("at least one projector file is required")
         radial_data, metadata = zip(*decoded)
+        self._moment_basis = None
         self._build_projector_radials(radial_data)
         return list(metadata)
     
@@ -69,6 +72,7 @@ class RadialCollection(_RadialCollection):
         """
         Share a spherical Bessel transformer across the collection.
         """
+        self._moment_basis = None
         super().set_transformer(sbt, update)
     
     def set_uniform_grid(
@@ -86,6 +90,7 @@ class RadialCollection(_RadialCollection):
         interpolates existing samples. Set ``enable_fft=True`` to also
         prepare the matching grid and values in the other space.
         """
+        self._moment_basis = None
         super().set_uniform_grid(for_r_space, ngrid, cutoff, mode, enable_fft)
     
     def set_grid(
@@ -98,6 +103,7 @@ class RadialCollection(_RadialCollection):
         """
         Sets a common grid for all RadialSet objects
         """
+        self._moment_basis = None
         super().set_grid(for_r_space, ngrid, grid, mode)
     
     def __call__(
@@ -168,15 +174,40 @@ class TwoCenterIntegrator(_TwoCenterIntegrator):
         ket: 'RadialCollection', 
         op: str, 
         nr: int, 
-        cutoff: float
+        cutoff: float,
+        *,
+        with_first_moment: bool = False,
     ) -> None:
         """
         Prepare radial tables for the bra and ket collections.
 
         Use ``op="S"`` for overlap or ``op="T"`` for kinetic energy in Ry.
         The table spans ``nr`` points from zero to ``cutoff`` in bohr.
+        For overlap, set with_first_moment=True to also tabulate Cartesian
+        first moments relative to the bra centre on the same grids.
         """
+        self._moment = None
+        if with_first_moment:
+            if op != "S":
+                raise ValueError("first moments require overlap tables")
+            if getattr(bra, "_moment_basis", None) is None:
+                bra._moment_basis = _weighted.moment_basis(bra)
+            weighted, transforms = bra._moment_basis
+            table = TwoCenterIntegrator()
+            table.tabulate(weighted, ket, "S", nr, cutoff)
+            self._moment = table, transforms
         super().tabulate(bra, ket, op, nr, cutoff)
+
+    def first_moment_batch(self, bra, ket, displacements):
+        """Return overlap and <bra|r - bra centre|ket> in Bohr.
+
+        As for calculate_batch, displacements are ket minus bra. The moment
+        has shape (nR, nbra, nket, 3). The ket may be a KB projector.
+        """
+        if getattr(self, "_moment", None) is None:
+            raise ValueError("tabulate with with_first_moment=True first")
+        overlap, _ = self.calculate_batch(bra, ket, displacements)
+        return overlap, _weighted.moments(*self._moment, bra, ket, displacements, overlap.shape)
     
     def calculate_batch(self, bra, ket, displacements, *, cal_grad=False, pairwise=False):
         """Evaluate tabulated integrals for a rank-local batch in native OpenMP.
