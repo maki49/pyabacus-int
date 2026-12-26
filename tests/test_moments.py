@@ -43,3 +43,45 @@ def test_projector_moments():
     np.testing.assert_allclose(x[0, 0, 0], 0., atol=1e-13)
     assert np.linalg.norm(x[0]) > 1e-3
     np.testing.assert_allclose(table.first_moment_batch(left[::-2], right, d)[1], x[:, ::-2])
+
+
+def test_plane_wave_two_centres():
+    a = RadialCollection()
+    a.build(1, [str(DATA / "H_gga_6au_60Ry_1s.orb")], "o")
+    a.set_uniform_grid(True, 601, 12., "i", True)
+    a.set_uniform_grid(False, 3201, 32., "t", False)
+    labels = a.orbital_indices(0)
+    d = np.array([[0., 0., 1.6]])
+    wave = np.array([.43, -.36, .48])*2*np.pi/14
+    table = TwoCenterIntegrator()
+    table.tabulate(a, a, 'S', 1201, 12., plane_wave=(np.linalg.norm(wave), 6))
+    value, grad = table.plane_wave_batch(labels, labels, d, wave, cal_grad=True)
+    # Independent cylindrical quadrature of the two 1s orbitals. Integrate
+    # azimuth with J0(k_perp r sin(theta)), then use 240 Gauss polar nodes.
+    np.testing.assert_allclose(value.item(), .6018012005672709+.10475283031731214j, atol=1.e-8, rtol=0)
+    np.testing.assert_allclose(table.plane_wave_batch(labels, labels, d, -wave)[0], value.conj())
+    for axis, step in enumerate(np.eye(3)*1.e-5):
+        plus = table.plane_wave_batch(labels, labels, d+step, wave)[0]
+        minus = table.plane_wave_batch(labels, labels, d-step, wave)[0]
+        np.testing.assert_allclose(grad[..., axis], (plus-minus)/(2.e-5), atol=2.e-7)
+    with pytest.raises(ValueError):
+        table.plane_wave_batch(labels, labels, d, 2*wave)
+    table.tabulate(a, a, "S", 601, 12., plane_wave=(0., 0))
+    for f, g in zip(table.calculate_batch(labels, labels, d, cal_grad=True),
+                    table.plane_wave_batch(labels, labels, d, np.zeros(3), cal_grad=True)):
+        np.testing.assert_array_equal(f, g)
+
+
+def test_wavevector_derivative_is_relative_position():
+    a = RadialCollection()
+    a.build(1, [str(DATA / 'Si_dojo_6au_sz.orb')], 'o')
+    a.set_uniform_grid(True, 601, 12., 'i', True)
+    labels = a.orbital_indices(0)
+    d = np.array([[0., 0., 0.], [.14, -.72, .33]])
+    h = 1.e-5
+    table = TwoCenterIntegrator()
+    table.tabulate(a, a, 'S', 601, 12., with_first_moment=True, plane_wave=(h, 1))
+    _, x = table.first_moment_batch(labels, labels, d)
+    for axis, wave in enumerate(np.eye(3)*h):
+        value, _ = table.plane_wave_batch(labels, labels, d, wave)
+        np.testing.assert_allclose(value.imag/h, x[..., axis], atol=2e-9, rtol=0)

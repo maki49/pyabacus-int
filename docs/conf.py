@@ -14,7 +14,10 @@ exclude_patterns = ["_build"]
 
 # External NumPy type names in the signatures have no local API targets.
 nitpick_ignore = [
-    ("py:class", name) for name in ("numpy.ndarray", "numpy.float64", "NDArray", "array_like")
+    ("py:class", name) for name in (
+        "numpy.ndarray", "numpy.float64", "numpy.dtype", "numpy.typing.NDArray",
+        "numpy.typing.ArrayLike", "NDArray", "array_like",
+    )
 ]
 
 html_theme = "furo"

@@ -8,6 +8,7 @@ from operator import index
 
 import numpy as np
 from numpy.typing import NDArray
+from pyabacus._geometry import real_array
 from . import _weighted
 from ._projectors import read_projectors, ProjectorInfo
 from pyabacus.ModuleBase import SphericalBesselTransformer
@@ -177,6 +178,7 @@ class TwoCenterIntegrator(_TwoCenterIntegrator):
         cutoff: float,
         *,
         with_first_moment: bool = False,
+        plane_wave=None,
     ) -> None:
         """
         Prepare radial tables for the bra and ket collections.
@@ -185,8 +187,26 @@ class TwoCenterIntegrator(_TwoCenterIntegrator):
         The table spans ``nr`` points from zero to ``cutoff`` in bohr.
         For overlap, set with_first_moment=True to also tabulate Cartesian
         first moments relative to the bra centre on the same grids.
+        For Rayleigh integrals supply plane_wave=(magnitude, lmax) with
+        magnitude in inverse Bohr and a nonnegative angular cutoff.
         """
         self._moment = None
+        self._wave = None
+        if plane_wave is not None:
+            magnitude, lmax = plane_wave
+            magnitude, lmax = float(magnitude), index(lmax)
+            if op != "S" or not np.isfinite(magnitude) or magnitude < 0 or lmax < 0:
+                raise ValueError("plane waves require overlap, nonnegative magnitude and cutoff")
+            if magnitude == 0.:
+                self._wave = (0.,)
+            else:
+                if lmax+bra.lmax()+ket.lmax() > 19:
+                    raise ValueError("combined angular momentum exceeds the native two-center range")
+                weighted, maps = _weighted.wave_basis(bra, magnitude, lmax)
+                channels = [weighted.orbital_indices(it) for it in range(bra.ntype)]
+                table = TwoCenterIntegrator()
+                table.tabulate(weighted, ket, "S", nr, cutoff)
+                self._wave = (magnitude, table, channels, maps, lmax)
         if with_first_moment:
             if op != "S":
                 raise ValueError("first moments require overlap tables")
@@ -209,6 +229,31 @@ class TwoCenterIntegrator(_TwoCenterIntegrator):
         overlap, _ = self.calculate_batch(bra, ket, displacements)
         return overlap, _weighted.moments(*self._moment, bra, ket, displacements, overlap.shape)
     
+    def plane_wave_batch(self, bra, ket, displacements, wavevector, *, cal_grad=False):
+        """Return <bra|exp(i kappa.r)|ket> and optionally its ket-centre derivative.
+
+        The bra centre is the origin. Use the full Cartesian wavevector in
+        inverse Bohr with the magnitude used in tabulate. Multiplying both
+        results by exp(i kappa.tau_bra) restores the cell origin. The
+        symmetrized momentum is i times the derivative plus kappa/2 times
+        the scalar integral. Output axes match calculate_batch.
+        """
+        if getattr(self, "_wave", None) is None:
+            raise ValueError("tabulate with plane_wave=(magnitude, lmax) first")
+        wave = real_array(wavevector, "wavevector")
+        if wave.shape != (3,) or not np.isclose(np.linalg.norm(wave), self._wave[0], atol=0., rtol=1.e-12):
+            raise ValueError("wavevector must have the tabulated magnitude")
+        if self._wave[0] == 0:
+            s, g = self.calculate_batch(bra, ket, displacements, cal_grad=cal_grad)
+            return s.astype(complex), None if g is None else g.astype(complex)
+        bra, ket = np.asarray(bra), np.asarray(ket)
+        dr = real_array(displacements, "displacements")
+        if any(x.ndim != 2 or x.shape[1] != 4 or x.dtype.kind not in "iu" for x in (bra, ket)):
+            raise ValueError("expected integer orbital labels with four columns")
+        if dr.ndim != 2 or dr.shape[1] != 3:
+            raise ValueError("expected (nR, 3) displacements")
+        return _weighted.wave_integrals(*self._wave[1:], bra, ket, dr, wave, cal_grad)
+
     def calculate_batch(self, bra, ket, displacements, *, cal_grad=False, pairwise=False):
         """Evaluate tabulated integrals for a rank-local batch in native OpenMP.
 
