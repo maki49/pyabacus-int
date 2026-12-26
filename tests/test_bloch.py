@@ -78,3 +78,27 @@ def test_bloch_shapes(grid):
                  lambda: grid.cal_gint_momentum_q(np.zeros((8, 12, 16)), [0, 0, 0])):
         with pytest.raises(ValueError):
             call()
+
+
+def test_moving_density(grid):
+    rng = np.random.default_rng(31)
+    k = np.array([.12, -.07, .27])
+    dm = rng.normal(size=(grid.nao,)*2)+1j*rng.normal(size=(grid.nao,)*2)
+    dm = dm+dm.conj().T
+    d = pack(grid, dm, k).real
+    waves = np.array([[0, 0, 0], [.25, -.24, .1], [-.5, 0., 0.]])
+    out = grid.cal_gint_basis_density_q([d, -.4*d], waves, atoms=[1, 0])
+    assert out.shape == (3, 2, 2, 3, 8, 12, 16)
+    b = samples(grid, k)[0]
+    for iq, q in enumerate(waves):
+        plus = samples(grid, k+q)[1]
+        minus = samples(grid, k-q)[1]
+        for i, axis in enumerate((slice(-1, None), slice(0, -1))):
+            ref = -np.einsum("dri,ri->dr", plus[:, :, axis], b.conj() @ dm[axis].T)
+            ref -= np.einsum("dri,ri->dr", minus[:, :, axis].conj(), b @ dm[:, axis])
+            np.testing.assert_allclose(out[iq, 0, i].reshape(3, -1), ref, atol=2.e-12, rtol=0.)
+    np.testing.assert_allclose(out[:, 1], -.4*out[:, 0], atol=2.e-12)
+    np.testing.assert_allclose(grid.cal_gint_basis_density_q(d, waves[1], atoms=[0]), out[1, 0, 1:])
+    for atoms in ([0, 0], [2], [-1]):
+        with pytest.raises(ValueError):
+            grid.cal_gint_basis_density_q(d, waves, atoms=atoms)

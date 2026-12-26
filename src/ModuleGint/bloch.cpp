@@ -179,4 +179,67 @@ void NativeGrid::project_q(const Complex *field, const Wave &q, bool momentum, C
             }
     }
 }
+
+void NativeGrid::basis_density_q(const double *dm, int channels, const std::vector<Wave> &waves,
+                                 const std::vector<int> &atoms, Complex *out) const
+{
+    const std::size_t n = info_->get_local_mgrid_num();
+    std::vector<int> selected(nat(), -1);
+    for (std::size_t i = 0; i < atoms.size(); ++i)
+    {
+        const int atom = atoms[i];
+        if (atom < 0 || atom >= nat() || selected[atom] != -1)
+            throw std::invalid_argument("atoms must contain distinct indices in input order numbering");
+        selected[atom] = i;
+    }
+    std::fill_n(out, waves.size()*channels*atoms.size()*3*n, Complex{});
+    if (size() == 0 || atoms.empty())
+        return;
+    const ModuleGint::GridDmLayout layout(matrix_, pair_offsets_);
+#pragma omp parallel
+    {
+        Tile tile;
+        std::vector<double> w;
+        std::vector<Complex> factors(waves.size());
+#pragma omp for schedule(dynamic)
+        for (int ig = 0; ig < info_->get_bgrids_num(); ++ig)
+        {
+            const auto &grid = info_->get_biggrids()[ig];
+            if (grid->get_atoms().empty())
+                continue;
+            tile.sample(grid, original_atoms_, shifts_, true);
+            w.resize(tile.phi.size());
+            for (int c = 0; c < channels; ++c)
+            {
+                // Re D^0(i,j,R) = Re D^0(j,i,-R)^T. Keep every direction
+                // because the final contraction resolves individual centres.
+                tile.op.phi_mul_dm(tile.phi.data(), layout, dm+c*size(), false, w.data());
+                for (const auto &image : tile.images)
+                {
+                    const int slot = selected[image.atom];
+                    if (slot < 0)
+                        continue;
+                    for (std::size_t iq = 0; iq < waves.size(); ++iq)
+                        factors[iq] = -2.*phase(waves[iq], image.cell);
+                    for (std::size_t p = 0; p < tile.points.size(); ++p)
+                    {
+                        double value[3] = {};
+                        for (int j = image.first; j < image.last; ++j)
+                        {
+                            const auto pos = p*tile.width+j;
+                            for (int a = 0; a < 3; ++a)
+                                value[a] += w[pos]*tile.grad[a][pos];
+                        }
+                        for (std::size_t iq = 0; iq < waves.size(); ++iq)
+                        {
+                            const auto offset = ((iq*channels+c)*atoms.size()+slot)*3*n + tile.points[p];
+                            for (int a = 0; a < 3; ++a)
+                                out[offset+a*n] += factors[iq]*value[a];
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 } // namespace pyabacus

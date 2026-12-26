@@ -139,6 +139,26 @@ class GridIntegrator:
         """
         return self._native.density_q(values, _transfer(q))
 
+    def cal_gint_basis_density_q(self, packed_ground_dm, q, atoms=None):
+        """Moving-centre density at one or more reciprocal fractional q on CPU.
+
+        Pass the real part of the packed Hermitian ground-state charge DM,
+        optionally with one or two leading spin channels. Output axes are
+        (q, channel, atom, xyz, *local_mesh), dropping the q and channel axes
+        if their input axes were absent. atoms selects input indices in order.
+        """
+        dm = real_array(packed_ground_dm, "ground density matrix")
+        q = real_array(q, "momentum transfers")
+        if q.ndim not in (1, 2) or q.shape[-1] != 3 or dm.ndim not in (1, 2):
+            raise ValueError("expected q of shape (3,) or (nq,3) and one or two packed DM axes")
+        if atoms is None:
+            atoms = range(len(self._offsets)-1)
+        waves = np.atleast_2d(q - np.rint(q))
+        out = self._native.basis_density_q(np.atleast_2d(dm), waves, atoms)
+        if dm.ndim == 1:
+            out = out[:, 0]
+        return out[0] if q.ndim == 1 else out
+
     def cal_gint_vl_q(self, field, q):
         """Project a full scalar Bloch field to complex directed blocks on CPU."""
         return self._native.project_q(field, _transfer(q), False)

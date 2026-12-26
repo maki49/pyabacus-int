@@ -136,6 +136,24 @@ ComplexArray project_q(NativeGrid &grid, const ComplexArray &field, const Native
     return result;
 }
 
+ComplexArray basis_density_q(const NativeGrid &grid, const RealArray &dm,
+                             const std::vector<NativeGrid::Wave> &waves, const std::vector<int> &atoms)
+{
+    if (dm.ndim() != 2 || dm.shape(0) < 1 || dm.shape(0) > 2
+        || static_cast<std::size_t>(dm.shape(1)) != grid.size() || waves.empty())
+        throw py::value_error("expected one or two packed charge channels and at least one transfer");
+    const auto &mesh = grid.mesh();
+    const int channels = dm.shape(0);
+    const std::vector<py::ssize_t> shape = {static_cast<py::ssize_t>(waves.size()), channels,
+        static_cast<py::ssize_t>(atoms.size()), 3, mesh[0], mesh[1], mesh[2]};
+    ComplexArray result(shape);
+    {
+        py::gil_scoped_release release;
+        grid.basis_density_q(dm.data(), channels, waves, atoms, result.mutable_data());
+    }
+    return result;
+}
+
 enum class DensityField { rho, tau, rho_tau };
 
 template <DensityField field>
@@ -308,6 +326,7 @@ PYBIND11_MODULE(_gint_pack, m)
         .def("sampled_blocks", &NativeGrid::sampled_blocks)
         .def_property_readonly("ao_offsets", &NativeGrid::ao_offsets)
         .def("sampling_images", &sampling_images)
+        .def("basis_density_q", &basis_density_q)
         .def("density_q", &density_q)
         .def("project_q", &project_q)
         .def("cal_gint_vl", &cal_gint_vl)
