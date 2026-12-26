@@ -51,3 +51,24 @@ overlapping periodic image.
 
 .. autoclass:: OrbitalImage
    :members:
+
+Use the keyword `points` to select flat indices in the local mesh box.
+Each tile slice indexes that selection in the supplied order. Image labels
+are relative to the input coordinates, even outside the primitive cell.
+:meth:`GridIntegrator.sample_bloch` contracts these samples with band
+coefficients without keeping a dense AO grid.
+
+Finite momentum transfer
+------------------------
+
+:meth:`GridIntegrator.cal_gint_rho_q` contracts oriented complex blocks.
+:meth:`GridIntegrator.cal_gint_vl_q` and
+:meth:`GridIntegrator.cal_gint_momentum_q` return the corresponding packed
+operators. Supply the full Bloch field including the phase on the mesh.
+Only the lattice-image phase is inserted by the kernels. These operations
+run on CPU and return rank-local results.
+
+:meth:`GridIntegrator.cal_gint_basis_density_q` differentiates both AO
+centres at fixed ground-state density matrix. Each matrix contraction is
+shared across selected atoms, Cartesian directions and transfers. Pass
+a single transfer or a batch sized for the available output memory.

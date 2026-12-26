@@ -103,20 +103,33 @@ class GridIntegrator:
         """Volume per grid point, in Bohr cubed."""
         return self._weight
 
-    def tiles(self, block_size=256, gradients=False):
+    def _point_indices(self, points):
+        if points is None:
+            return None
+        points = np.asarray(points)
+        if points.ndim != 1 or (points.size and (points.dtype.kind not in "iu"
+                                                or points.min() < 0 or points.max() >= self._size)):
+            raise ValueError("points must be a vector of flat local grid indices")
+        return points.astype(np.intp, copy=False)
+
+    def tiles(self, block_size=256, gradients=False, *, points=None):
         """Yield image-resolved Gint AO samples, optionally with Cartesian gradients.
 
         Tile slices index the local mesh box flattened in C order. Values
         sum over images at Gamma. Positive translation denotes the physical
-        periodic image of the atom, in lattice coordinates.
+        periodic image of the atom, in lattice coordinates. With points given,
+        evaluate only those flat local grid indices, in the supplied order.
+        Each tile slice then indexes the selection, including repeated indices.
         """
         _check_block_size(block_size)
+        selected = self._point_indices(points)
+        size = self._size if selected is None else len(selected)
         if self._images is None:
             self._images = [(i, translation, self._positions[i] + translation @ self._lattice, image)
                             for i, translation, image in self._native.sampling_images()]
-        for begin in range(0, self._size, int(block_size)):
-            end = min(begin + block_size, self._size)
-            indices = np.arange(begin, end)
+        for begin in range(0, size, int(block_size)):
+            end = min(begin + block_size, size)
+            indices = np.arange(begin, end) if selected is None else selected[begin:end]
             local = np.column_stack(np.unravel_index(indices, self._extent))
             frac = (local + self._origin) / self._mesh
             points = frac @ self._lattice
@@ -131,6 +144,38 @@ class GridIntegrator:
                 images.append(OrbitalImage(atom, translation, indices_ao, values, grad, support))
             yield GridTile(slice(begin, end), tuple(images))
 
+    def sample_bloch(self, kpoints, coeff, points, *, gradients=False, block_size=512):
+        """Evaluate orbitals on a selection of local points by image, without a dense AO mesh.
+
+        kpoints has shape (nk,3) in fractional coordinates. coeff has shape
+        (nk,nao,nband). Return (nk,npoint,nband) complex values. With gradients
+        return a pair of values and Cartesian gradients (nk,3,npoint,nband).
+        """
+        k = real_array(kpoints, "kpoints")
+        c = np.asarray(coeff)
+        if (k.ndim != 2 or k.shape[1] != 3 or c.ndim != 3 or c.shape[:2] != (len(k), self.nao)
+                or c.dtype.kind not in "iufc"):
+            raise ValueError("expected (nk,3) kpoints and (nk,nao,nband) coefficients")
+        selection = self._point_indices(points)
+        size = self._size if selection is None else len(selection)
+        result = np.zeros((len(k), size, c.shape[-1]), complex)
+        grad = np.zeros((len(k), 3, size, c.shape[-1]), complex) if gradients else None
+        phases = {}
+        for part, images in self.tiles(block_size, gradients, points=selection):
+            for image in images:
+                r = image.translation
+                if r not in phases:
+                    phases[r] = np.exp(2j*np.pi*(k @ r))
+                for ik, factor in enumerate(phases[r]):
+                    # Apply the phase to the narrow coefficient block, never to the full mesh.
+                    for start in range(0, c.shape[2], 64):
+                        bands = slice(start, start+64)
+                        local = factor*c[ik, image.orbitals, bands]
+                        result[ik, part, bands] += image.values @ local
+                        if gradients:
+                            grad[ik, :, part, bands] += image.gradients @ local
+        return (result, grad) if gradients else result
+
     def cal_gint_rho_q(self, values, q):
         """CPU Bloch density from directed complex blocks with bra k+q and ket k.
 
@@ -144,7 +189,7 @@ class GridIntegrator:
 
         Pass the real part of the packed Hermitian ground-state charge DM,
         optionally with one or two leading spin channels. Output axes are
-        (q, channel, atom, xyz, *local_mesh), dropping the q and channel axes
+        (q, channel, atom, xyz, nx, ny, nz), dropping the q and channel axes
         if their input axes were absent. atoms selects input indices in order.
         """
         dm = real_array(packed_ground_dm, "ground density matrix")
@@ -164,7 +209,7 @@ class GridIntegrator:
         return self._native.project_q(field, _transfer(q), False)
 
     def cal_gint_momentum_q(self, field, q):
-        """Project {p,F}/2 on CPU. F has shape (*local_mesh, 3), including phase."""
+        """Project {p,F}/2 on CPU. F has shape (nx, ny, nz, 3), including phase."""
         return self._native.project_q(field, _transfer(q), True)
 
     def cal_gint_vl(self, potential):

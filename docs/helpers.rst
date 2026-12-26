@@ -37,3 +37,10 @@ quadrature and the transform shared by radial collections.
    :undoc-members:
 
 .. autoclass:: SphericalBesselTransformer
+
+Angular functions
+-----------------
+
+.. autofunction:: real_spherical_harmonics
+
+.. autofunction:: real_rotation

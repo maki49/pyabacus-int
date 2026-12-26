@@ -102,3 +102,19 @@ def test_moving_density(grid):
     for atoms in ([0, 0], [2], [-1]):
         with pytest.raises(ValueError):
             grid.cal_gint_basis_density_q(d, waves, atoms=atoms)
+
+
+def test_selected_points_and_bands(grid):
+    k = np.array([[0., 0., 0.], [.27, -.3, .11]])
+    rng = np.random.default_rng(138)
+    points = np.array([100, 1, 125, 42, 0, 991, 100])
+    c = rng.normal(size=(len(k), grid.nao, 70))+1j*rng.normal(size=(len(k), grid.nao, 70))
+    a, da = grid.sample_bloch(k, c, points, gradients=True, block_size=3)
+    for i, wave in enumerate(k):
+        phi, dphi = samples(grid, wave)
+        np.testing.assert_allclose(a[i], phi[points] @ c[i], atol=1e-14)
+        np.testing.assert_allclose(da[i], dphi[:, points] @ c[i], atol=1e-14)
+    assert grid.sample_bloch(k, c, []).shape == (2, 0, 70)
+    for bad in ([-1], [0.2], [8*12*16], [[0]]):
+        with pytest.raises(ValueError):
+            list(grid.tiles(points=bad))

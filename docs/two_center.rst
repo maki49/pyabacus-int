@@ -44,3 +44,8 @@ Individual radial functions
 .. autoclass:: NumericalRadial
    :members:
    :undoc-members:
+
+Angular products
+----------------
+
+.. autofunction:: real_gaunt
