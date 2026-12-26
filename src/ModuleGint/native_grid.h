@@ -12,6 +12,7 @@
 
 #include <array>
 #include <cstddef>
+#include <complex>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -61,6 +62,10 @@ class NativeGrid
     NativeGrid(NativeGrid &&) = delete;
     NativeGrid &operator=(NativeGrid &&) = delete;
 
+    using Wave = std::array<double, 3>;
+    using Complex = std::complex<double>;
+    void density_q(const Complex *dm, const Wave &q, Complex *rho) const;
+    void project_q(const Complex *field, const Wave &q, bool momentum, Complex *blocks);
     void vl(const double *potential, double *values);
     void rho(const double *values, double *density, bool symmetric) const;
     void densities(const double *values, int nspin, bool symmetric, double *density, double *kinetic) const;

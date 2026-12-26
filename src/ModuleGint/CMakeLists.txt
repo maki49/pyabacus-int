@@ -6,6 +6,7 @@ set(cell_dir "${ABACUS_SOURCE_DIR}/source_cell")
 add_library(
   gintpack SHARED
   native_grid.cpp
+  bloch.cpp
   ../utils/integral_cell.cpp
   ${ABACUS_SOURCE_DIR}/source_pw/module_pwdft/local_potential.cpp
   ${gint_dir}/big_grid.cpp

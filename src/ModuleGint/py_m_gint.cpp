@@ -107,6 +107,35 @@ py::array_t<double> cal_gint_vl(NativeGrid &grid, const RealArray &field, bool g
     return values;
 }
 
+using ComplexArray = py::array_t<NativeGrid::Complex, py::array::c_style | py::array::forcecast>;
+
+ComplexArray density_q(const NativeGrid &grid, const ComplexArray &dm, const NativeGrid::Wave &q)
+{
+    const auto &mesh = grid.mesh();
+    if (dm.ndim() != 1 || static_cast<std::size_t>(dm.size()) != grid.size())
+        throw py::value_error("density must use the packed grid layout");
+    ComplexArray result({mesh[0], mesh[1], mesh[2]});
+    {
+        py::gil_scoped_release release;
+        grid.density_q(dm.data(), q, result.mutable_data());
+    }
+    return result;
+}
+
+ComplexArray project_q(NativeGrid &grid, const ComplexArray &field, const NativeGrid::Wave &q, bool momentum)
+{
+    const auto &mesh = grid.mesh();
+    if (field.ndim() != (momentum ? 4 : 3) || field.shape(0) != mesh[0] || field.shape(1) != mesh[1]
+        || field.shape(2) != mesh[2] || (momentum && field.shape(3) != 3))
+        throw py::value_error("expected a local mesh field with a trailing axis of 3 for momentum");
+    ComplexArray result(grid.size());
+    {
+        py::gil_scoped_release release;
+        grid.project_q(field.data(), q, momentum, result.mutable_data());
+    }
+    return result;
+}
+
 enum class DensityField { rho, tau, rho_tau };
 
 template <DensityField field>
@@ -279,6 +308,8 @@ PYBIND11_MODULE(_gint_pack, m)
         .def("sampled_blocks", &NativeGrid::sampled_blocks)
         .def_property_readonly("ao_offsets", &NativeGrid::ao_offsets)
         .def("sampling_images", &sampling_images)
+        .def("density_q", &density_q)
+        .def("project_q", &project_q)
         .def("cal_gint_vl", &cal_gint_vl)
         .def("cal_gint_rho", &cal_gint_density<DensityField::rho>)
         .def("cal_gint_tau", &cal_gint_density<DensityField::tau>)

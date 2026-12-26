@@ -1,0 +1,80 @@
+"""Native finite-transfer integrals against explicit Bloch sums on a local grid."""
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from pyabacus.ModuleGint import GridIntegrator
+from pyabacus.ModuleNAO import RadialCollection
+
+
+@pytest.fixture(scope="module")
+def grid():
+    files = Path(__file__).parent/"PP_ORB"
+    basis = RadialCollection()
+    basis.build(2, [str(files/"H_gga_6au_60Ry_1s.orb"), str(files/"Si_dojo_6au_sz.orb")], "o")
+    lattice = np.array([[7., .2, .1], [.3, 7., 0.], [0., .3, 8.]])
+    return GridIntegrator(lattice, [[8.1, -.72, 2.7], [1., 3., 4.]], [1, 0], basis,
+                          (12, 12, 16), grid_slice=(slice(2, 10), slice(None), slice(None)))
+
+
+def phase(p, r):
+    return np.exp(2j*np.pi*np.dot(p, r))
+
+
+def samples(grid, k):
+    chi = np.zeros((4, 8*12*16, grid.nao), complex)
+    for sl, images in grid.tiles(121, gradients=True):
+        for image in images:
+            chi[:, sl, image.orbitals] += phase(k, image.translation)*np.concatenate(
+                [image.values[None], image.gradients])
+    return chi[0], chi[1:]
+
+
+def blocks(grid):
+    offset = [0, grid.nao-1, grid.nao]
+    for i, j, r, start, n, m in grid.block_layout:
+        yield (slice(offset[i], offset[i+1]), slice(offset[j], offset[j+1])), r, slice(start, start+n*m)
+
+
+def pack(grid, dm, k):
+    result = np.empty(sum(n*m for *_, n, m in grid.block_layout), complex)
+    for pair, r, sl in blocks(grid):
+        result[sl] = dm[pair].ravel()*phase(k, r).conjugate()
+    return result
+
+
+def fold(grid, data, k):
+    result = np.zeros((grid.nao, grid.nao), complex)
+    for pair, r, sl in blocks(grid):
+        result[pair] += data[sl].reshape(result[pair].shape)*phase(k, r)
+    return result
+
+
+@pytest.mark.parametrize('q', [[0, 0, 0], [.25, -.3, np.sqrt(2)/7], [0., .5, 0.]])
+def test_bloch_operators(grid, q):
+    k = np.array([.17, -.25, .07])
+    a, da = samples(grid, k+q)
+    b, db = samples(grid, k)
+    rng = np.random.default_rng(123)
+    shape = (8, 12, 16)
+    dm = rng.normal(size=(grid.nao,)*2)+1j*rng.normal(size=(grid.nao,)*2)
+    f = rng.normal(size=(*shape, 3))+1j*rng.normal(size=(*shape, 3))
+    v = f[..., 0]
+    rho = grid.cal_gint_rho_q(pack(grid, dm, k), q)
+    np.testing.assert_allclose(rho.ravel(), ((a @ dm)*b.conj()).sum(axis=1), atol=2e-12, rtol=0)
+    h = fold(grid, grid.cal_gint_vl_q(v, q), k)
+    np.testing.assert_allclose(h, grid.grid_weight*a.conj().T @ (v.reshape(-1, 1)*b), atol=2e-12, rtol=0)
+    np.testing.assert_allclose(grid.grid_weight*np.vdot(rho, v), np.vdot(dm, h), atol=2e-12)
+    j = fold(grid, grid.cal_gint_momentum_q(f, q), k)
+    ref = sum(a.conj().T @ (field[:, None]*db[i]) - da[i].conj().T @ (field[:, None]*b)
+              for i, field in enumerate(f.reshape(-1, 3).T))
+    np.testing.assert_allclose(j, grid.grid_weight*ref/(2j), atol=2e-12, rtol=0)
+
+
+def test_bloch_shapes(grid):
+    for call in (lambda: grid.cal_gint_rho_q([], [0, 0, 0]),
+                 lambda: grid.cal_gint_vl_q(np.zeros((8, 12, 16)), [np.inf, 0, 0]),
+                 lambda: grid.cal_gint_momentum_q(np.zeros((8, 12, 16)), [0, 0, 0])):
+        with pytest.raises(ValueError):
+            call()

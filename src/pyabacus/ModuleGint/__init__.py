@@ -32,6 +32,13 @@ class GridTile(NamedTuple):
     images: tuple
 
 
+def _transfer(q):
+    q = real_array(q, "momentum transfer")
+    if q.shape != (3,):
+        raise ValueError("expected three reciprocal fractional coordinates")
+    return q - np.rint(q)
+
+
 class GridIntegrator:
     """Integrate on an unshifted uniform periodic grid using real scalar NAOs.
 
@@ -123,6 +130,22 @@ class GridIntegrator:
                 indices_ao = slice(self._offsets[atom], self._offsets[atom + 1])
                 images.append(OrbitalImage(atom, translation, indices_ao, values, grad, support))
             yield GridTile(slice(begin, end), tuple(images))
+
+    def cal_gint_rho_q(self, values, q):
+        """CPU Bloch density from directed complex blocks with bra k+q and ket k.
+
+        The caller packs sum_k w_k exp(-2 pi i k.R) P(k). The returned local
+        field includes the Bloch phase. q is in reciprocal fractional coordinates.
+        """
+        return self._native.density_q(values, _transfer(q))
+
+    def cal_gint_vl_q(self, field, q):
+        """Project a full scalar Bloch field to complex directed blocks on CPU."""
+        return self._native.project_q(field, _transfer(q), False)
+
+    def cal_gint_momentum_q(self, field, q):
+        """Project {p,F}/2 on CPU. F has shape (*local_mesh, 3), including phase."""
+        return self._native.project_q(field, _transfer(q), True)
 
     def cal_gint_vl(self, potential):
         """Project a real periodic mesh to a flat float64 array in block_layout order."""
