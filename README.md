@@ -20,6 +20,8 @@ Run each example independently from the repository root using the [bundled orbit
 | `TwoCenterIntegrator.tabulate` | Prepare overlap (`"S"`) or kinetic energy (`"T"`) tables |
 | `calculate`, `snap`, `calculate_batch` | Evaluate one pair, one row or a batch, with optional gradients |
 
+With `PYABACUS_RI=ON` or `PYABACUS_MPI=ON`, pass `comm` to `tabulate` to build and share radial tables per node. Use the same inputs on all ranks, then call `close()` collectively or use the integrator as a context manager. Omit `comm` for private tables.
+
 Compute overlaps and their derivatives between the first Si s orbital and all projectors on a displaced Si atom.
 
 ```python

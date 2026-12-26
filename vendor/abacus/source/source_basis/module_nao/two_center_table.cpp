@@ -28,7 +28,8 @@ void TwoCenterTable::build(const RadialCollection& bra,
                            const RadialCollection& ket,
                            const char op,
                            const int nr,
-                           const double cutoff)
+                           const double cutoff,
+                           const Parallel_Common::SharedMemoryContext& sharing)
 {
 #ifdef __DEBUG
     assert(nr >= 3 && cutoff > 0.0);
@@ -63,12 +64,24 @@ void TwoCenterTable::build(const RadialCollection& bra,
     ntab_ = 0;
     two_center_loop(bra, ket, [this](auto a, auto b, int l) { table_index(a, b, l) = ntab_++; });
 
-    table_.resize({ntab_, nr_});
-    dtable_.resize({ntab_, nr_});
-
-    // Equal orders are consecutive. Reuse one j_l grid only for this build.
-    ModuleBase::SphericalBesselTransformer transform(true);
-    two_center_loop(bra, ket, [&](auto a, auto b, int l) { _tabulate(a, b, l, transform); });
+    const size_t plane = static_cast<size_t>(ntab_)*nr_;
+    shared_ = sharing.build_parallel(2*plane, nr_, [&](double* data, int rank, int size)
+    {
+        if (!data)
+        {
+            private_.resize(2*plane);
+            data = private_.data();
+        }
+        // Assign whole angular orders to preserve the per-build j_l cache.
+        ModuleBase::SphericalBesselTransformer transform(true);
+        two_center_loop(bra, ket, [&](auto a, auto b, int l)
+        {
+            if (l % size != rank)
+                return;
+            double* row = data + static_cast<size_t>(table_index(a, b, l))*nr_;
+            _tabulate(a, b, l, transform, row, row + plane);
+        });
+    });
 }
 
 const double* TwoCenterTable::table(const int itype1,
@@ -83,8 +96,9 @@ const double* TwoCenterTable::table(const int itype1,
 #ifdef __DEBUG
     assert(is_present(itype1, l1, izeta1, itype2, l2, izeta2, l));
 #endif
-    return deriv ? dtable_.inner_most_ptr<double>(index_map_.get_value<int>(itype1, l1, izeta1, itype2, l2, izeta2, l))
-                 : table_.inner_most_ptr<double>(index_map_.get_value<int>(itype1, l1, izeta1, itype2, l2, izeta2, l));
+    const double* data = shared_ ? shared_->data() : private_.data();
+    const size_t row = index_map_.get_value<int>(itype1, l1, izeta1, itype2, l2, izeta2, l);
+    return data + (row + (deriv ? ntab_ : 0))*nr_;
 }
 
 void TwoCenterTable::lookup(const int itype1,
@@ -133,8 +147,8 @@ void TwoCenterTable::cleanup()
     delete[] rgrid_;
     rgrid_ = nullptr;
 
-    table_.resize({0});
-    dtable_.resize({0});
+    shared_.reset();
+    std::vector<double>().swap(private_);
     index_map_.resize({0});
     nchi_ket_.resize({0});
 }
@@ -167,10 +181,8 @@ double TwoCenterTable::dfact(int l) const
 }
 
 void TwoCenterTable::_tabulate(const NumericalRadial* it1, const NumericalRadial* it2, const int l,
-                               const ModuleBase::SphericalBesselTransformer& transform)
+                               const ModuleBase::SphericalBesselTransformer& transform, double* tab, double* derivative)
 {
-    int itab = table_index(it1, it2, l);
-    double* tab = table_.inner_most_ptr<double>(itab);
     it1->radtab(op_, *it2, l, tab, nr_, rmax_, false, &transform);
 
     // NOTE:
@@ -237,8 +249,8 @@ void TwoCenterTable::_tabulate(const NumericalRadial* it1, const NumericalRadial
     using ModuleBase::CubicSpline;
     CubicSpline::build(nr_,
                        rgrid_,
-                       table_.inner_most_ptr<double>(itab),
+                       tab,
                        {CubicSpline::BoundaryType::first_deriv, 0.0},
                        {CubicSpline::BoundaryType::first_deriv, 0.0},
-                       dtable_.inner_most_ptr<double>(itab));
+                       derivative);
 }

@@ -6,6 +6,7 @@ from weakref import finalize
 import numpy as np
 
 from pyabacus._geometry import cell_lattice, cell_positions, cell_species
+from pyabacus._sharing import shared_inputs
 from ._ri import _RIIntegrator
 
 
@@ -16,40 +17,14 @@ def _partition_indices(partition):
     return rank, size
 
 
-def _shared_inputs(comm, prepare):
+def _signature(args):
     from hashlib import sha256
-    from mpi4py import MPI
 
-    if not isinstance(comm, MPI.Comm):
-        raise TypeError("comm must be an mpi4py communicator")
-    if not MPI.Is_initialized() or MPI.Is_finalized():
-        raise RuntimeError("RI sharing requires an active MPI runtime")
-    if not comm or comm.Is_inter():
-        raise ValueError("comm must be a valid MPI intracommunicator")
-    if comm.size == 1:
-        return prepare()
-
-    # The native layout check only compares dimensions. Equal-sized tables
-    # can contain different numbers, e.g. for different HSE screening lengths.
-    # Compare file contents so that node-local copies need not use the same path.
-    try:
-        args = prepare()
-        lattice, species, files, aux, settings = args
-        basis = tuple(sha256(Path(f).read_bytes()).digest() for f in files + aux)
-        atoms = sha256(np.ascontiguousarray(species, dtype=np.int64)).digest()
-        signature = (tuple(lattice.flat), atoms, len(files), basis, settings)
-        error = None
-    except Exception as exc:
-        # Everyone must finish validation before anyone enters MPI_Win_allocate_shared.
-        signature, error = None, str(exc)
-
-    checks = comm.allgather((signature, error))
-    for rank, (_, message) in enumerate(checks):
-        if message is not None:
-            raise ValueError(f"invalid RI inputs on rank {rank}: {message}")
-    if any(other != signature for other, _ in checks):
-        raise ValueError("RI table inputs must agree across the communicator")
-    return args
+    # Different nodes can use different paths for identical files.
+    lattice, species, files, aux, settings = args
+    basis = tuple(sha256(Path(f).read_bytes()).digest() for f in files + aux)
+    atoms = sha256(np.ascontiguousarray(species, dtype=np.int64)).digest()
+    return tuple(lattice.flat), atoms, len(files), basis, settings
 
 
 class RIIntegrator:
@@ -101,7 +76,7 @@ class RIIntegrator:
             settings = (kernel == "hse", omega, correction, *meshes, pca_threshold, cs_inv_thr)
             return cell, types, files, aux, settings
 
-        args = prepare() if comm is None else _shared_inputs(comm, prepare)
+        args = prepare() if comm is None else shared_inputs(comm, "RI", prepare, _signature)
         cell, types, files, aux, settings = args
         self._lattice = cell.copy()
         self._natoms = len(types)

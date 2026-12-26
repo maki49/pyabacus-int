@@ -25,8 +25,10 @@ LibRI and LibComm headers. Pass the roots containing `include/RI` and
 `include/Comm`. The ABACUS find modules can fetch these two libraries when
 their paths are omitted. Set `CMAKE_PREFIX_PATH` for a nonstandard cereal
 installation. The RI configuration needs a C++14-capable compiler.
-For shared RI tables, use mpi4py with the same MPI implementation as the
-wheel. Private RI fits do not import mpi4py or initialize MPI.
+For shared two-center or RI tables, use mpi4py with the same MPI implementation
+as the wheel. The RI build enables sharing for both modules. Use
+`-Ccmake.define.PYABACUS_MPI=ON` to enable two-center sharing alone. Private
+fits and tables need no MPI initialization.
 
 ```sh
 python -m pip install '.[test,mpi]' \
@@ -62,7 +64,7 @@ examples have additional dependencies listed in [the examples](docs/integrals.md
 python -c 'from pyabacus.ModuleRI import RIIntegrator'
 OMP_NUM_THREADS=1 python -m pytest -q -rs
 OMP_NUM_THREADS=2 mpiexec -n 4 python -m mpi4py -m pytest -q -rs \
-  tests/test_distributed_gint.py tests/test_ri_integrals.py
+  tests/test_distributed_gint.py tests/test_shared_nao.py tests/test_ri_integrals.py
 ```
 
 For a CUDA build, run these commands on a GPU allocation. The serial suite
@@ -72,7 +74,7 @@ with `PYABACUS_TEST_GRID_DEVICE=cuda`.
 ```sh
 python -c 'from pyabacus.ModuleGint import cuda_available; assert cuda_available()'
 PYABACUS_TEST_GRID_DEVICE=cuda OMP_NUM_THREADS=2 mpiexec -n 4 \
-  python -m mpi4py -m pytest -q -rs tests/test_distributed_gint.py tests/test_ri_integrals.py
+  python -m mpi4py -m pytest -q -rs tests/test_distributed_gint.py tests/test_shared_nao.py tests/test_ri_integrals.py
 ```
 
 ## API documentation

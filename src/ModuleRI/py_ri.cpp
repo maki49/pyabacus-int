@@ -1,6 +1,6 @@
 #include "../utils/integral_cell.h"
 
-#include "source_base/parallel_shared_memory.h"
+#include "../utils/table_sharing.h"
 #include "source_base/sph_bessel_recursive.h"
 #include "source_basis/module_ao/elem_basis_idx_orb.h"
 #include "source_basis/module_nao/two_center_bundle.h"
@@ -38,24 +38,6 @@ template <class Block>
 using Blocks = std::map<int, std::map<Site, Block>>;
 using TensorBlocks = Blocks<Tensor>;
 using GradientBlocks = Blocks<std::array<Tensor, 3>>;
-
-MPI_Comm table_communicator(const py::object &comm)
-{
-    if (comm.is_none())
-    {
-        return MPI_COMM_NULL;
-    }
-    int initialized = 0;
-    int finalized = 0;
-    MPI_Initialized(&initialized);
-    MPI_Finalized(&finalized);
-    if (!initialized || finalized)
-    {
-        throw std::runtime_error("RI sharing requires mpi4py and pyabacus to use the same active MPI runtime");
-    }
-    // The Fortran handle works with both integer and pointer-valued MPI_Comm.
-    return MPI_Comm_f2c(comm.attr("py2f")().cast<MPI_Fint>());
-}
 
 // The fit indexes atoms in the input order and auxiliary bases in orbital-file order.
 void init_ri_sites(UnitCell &cell, const std::vector<int> &species)
@@ -175,7 +157,7 @@ class RIIntegrator
                  const py::object &comm)
     {
         using Ctor = Exx_Abfs::Construct_Orbs;
-        const Parallel_Common::SharedMemoryContext sharing(table_communicator(comm));
+        const auto sharing = pyabacus::table_sharing(comm);
         atoms_.resize(orbitals.size());
         const std::size_t nat = species.size();
         pyabacus::init_integral_cell(cell_, atoms_, nat, lattice);

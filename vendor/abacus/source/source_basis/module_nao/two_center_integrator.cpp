@@ -2,6 +2,7 @@
 
 #include "source_base/vector3.h"
 #include "source_base/ylm.h"
+#include <stdexcept>
 
 TwoCenterIntegrator::TwoCenterIntegrator():
     is_tabulated_(false),
@@ -13,10 +14,12 @@ void TwoCenterIntegrator::tabulate(const RadialCollection& bra,
                                    const RadialCollection& ket,
                                    const char op,
                                    const int nr,
-                                   const double cutoff)
+                                   const double cutoff,
+                                   const Parallel_Common::SharedMemoryContext& sharing)
 {
+    is_tabulated_ = false;
     op_ = op;
-    table_.build(bra, ket, op, nr, cutoff);
+    table_.build(bra, ket, op, nr, cutoff, sharing);
     RealGauntTable::instance().build(std::max(bra.lmax(), ket.lmax()));
     is_tabulated_ = true;
 }
@@ -45,8 +48,9 @@ void TwoCenterIntegrator::calculate(const int itype1,
                                     double* grad_out,
                                     double* hess_out) const
 {
+    if (!is_tabulated_)
+        throw std::logic_error("Tabulate two-center integrals before use");
 #ifdef __DEBUG
-    assert( is_tabulated_ );
     assert( out || grad_out || hess_out );
 #endif
 
@@ -165,9 +169,8 @@ void TwoCenterIntegrator::snap(const int itype1,
                                const bool deriv,
                                std::vector<std::vector<double>>& out) const
 {
-#ifdef __DEBUG
-    assert( is_tabulated_ );
-#endif
+    if (!is_tabulated_)
+        throw std::logic_error("Tabulate two-center integrals before use");
 
     out.resize(deriv ? 4 : 1);
 

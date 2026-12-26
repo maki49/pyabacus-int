@@ -1,4 +1,5 @@
 #include "../utils/pybind_utils.h"
+#include "../utils/table_sharing.h"
 #include "source_base/vector3.h"
 #include "source_basis/module_ao/orb_nonlocal.h"
 #include "source_basis/module_nao/radial_collection.h"
@@ -253,6 +254,11 @@ void bind_m_nao(py::module& m)
         .def("nzeta_max", overload_cast_<>()(&RadialCollection::nzeta_max, py::const_))
         .def("nchi", overload_cast_<const int>()(&RadialCollection::nchi, py::const_), "itype"_a)
         .def("nchi", overload_cast_<>()(&RadialCollection::nchi, py::const_));
+#ifdef ABACUS_MPI_SHARED_MEMORY
+    m.attr("shared_tables_available") = true;
+#else
+    m.attr("shared_tables_available") = false;
+#endif
     // Bind the TwoCenterIntegrator class
     py::class_<TwoCenterIntegrator>(m, "TwoCenterIntegrator")
         .def(py::init<>(), R"pbdoc(
@@ -278,7 +284,11 @@ void bind_m_nao(py::module& m)
     This is done by tabulating the radial part of the integrals on an r-space grid and the real Gaunt coefficients in advance.
     )pbdoc")
         .def("tabulate",
-             &TwoCenterIntegrator::tabulate,
+             [](TwoCenterIntegrator& self, const RadialCollection& bra, const RadialCollection& ket,
+                char op, int nr, double cutoff, const py::object& comm) {
+                 const auto sharing = pyabacus::table_sharing(comm);
+                 self.tabulate(bra, ket, op, nr, cutoff, sharing);
+             },
              R"pbdoc(
         Tabulates the radial part of a two-center integral.
 
@@ -293,7 +303,10 @@ void bind_m_nao(py::module& m)
              "ket"_a,
              "op"_a,
              "nr"_a,
-             "cutoff"_a)
+             "cutoff"_a,
+             "comm"_a = py::none())
+        .def("_close", &TwoCenterIntegrator::close)
+        .def_property_readonly("_shared_bytes", &TwoCenterIntegrator::shared_bytes)
         .def("_calculate_batch", &calculate_batch, "bra"_a.noconvert(), "ket"_a.noconvert(),
              "displacements"_a, "cal_grad"_a, "pairwise"_a)
         .def(

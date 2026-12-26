@@ -2,6 +2,7 @@
 #define TWO_CENTER_TABLE_H
 
 #include <ATen/tensor.h>
+#include "source_base/parallel_shared_memory.h"
 #include "source_basis/module_nao/radial_collection.h"
 
 class TwoCenterTable
@@ -17,7 +18,8 @@ class TwoCenterTable
                const RadialCollection& ket,  //!< [in] radial collection involved in <bra|op|ket>
                const char op,                //!< [in] operator of the two-center integral
                const int nr,                 //!< [in] number of table grid points
-               const double cutoff           //!< [in] cutoff radius of the table
+               const double cutoff,          //!< [in] cutoff radius of the table
+               const Parallel_Common::SharedMemoryContext& sharing = {}
     );
 
     /*!
@@ -78,9 +80,12 @@ class TwoCenterTable
 
     /// Returns the amount of heap memory used by this class (in bytes).
     size_t memory() const {
-        return (table_.NumElements() + dtable_.NumElements()
-                + nchi_ket_.NumElements() + index_map_.NumElements() + nr_) * sizeof(double);
+        return (private_.size() + nr_)*sizeof(double) + shared_bytes()
+               + (nchi_ket_.NumElements() + index_map_.NumElements())*sizeof(int);
     }
+
+    size_t shared_bytes() const { return shared_ ? shared_->size()*sizeof(double) : 0; }
+    void cleanup();
 
     /// returns whether the given indices map to an entry in the table
     bool is_present(const int itype1,
@@ -101,11 +106,9 @@ class TwoCenterTable
     /// Table of size ntype x lmax that stores the number of radial functions of given type and l
     container::Tensor nchi_ket_{container::DataType::DT_INT, container::TensorShape({0})};
 
-    /// two-center integral radial table, stored as a row-major matrix
-    container::Tensor table_{container::DataType::DT_DOUBLE, container::TensorShape({0})};
-
-    /// derivative table generated from cubic spline interpolation
-    container::Tensor dtable_{container::DataType::DT_DOUBLE, container::TensorShape({0})};
+    // The second half holds the spline derivatives in the same row order.
+    std::vector<double> private_;
+    std::shared_ptr<const Parallel_Common::SharedDoubleBuffer> shared_;
 
     /// map (itype1, l1, izeta1, itype2, l2, izeta2, l) to a row index in the table
     container::Tensor index_map_{container::DataType::DT_INT, container::TensorShape({0})};
@@ -113,14 +116,11 @@ class TwoCenterTable
     /// returns the row-index of the table corresponding to the given two radial functions and l
     int& table_index(const NumericalRadial* ptr_rad1, const NumericalRadial* ptr_rad2, const int l);
 
-    /// deallocates memory and reset variables to default.
-    void cleanup();
-
     /// double factorial
     double dfact(int l) const;
 
     void _tabulate(const NumericalRadial* it1, const NumericalRadial* it2, int l,
-                   const ModuleBase::SphericalBesselTransformer& transform);
+                   const ModuleBase::SphericalBesselTransformer& transform, double* tab, double* derivative);
 };
 
 #endif

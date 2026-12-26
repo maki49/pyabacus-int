@@ -53,8 +53,16 @@ class TwoCenterIntegrator
                   const RadialCollection& ket,
                   const char op,
                   const int nr,
-                  const double cutoff
+                  const double cutoff,
+                  const Parallel_Common::SharedMemoryContext& sharing = {}
     );
+
+    size_t shared_bytes() const { return table_.shared_bytes(); }
+    void close()
+    {
+        is_tabulated_ = false;
+        table_.cleanup();
+    }
 
     /*!
      * @brief Compute the two-center integrals and optionally their derivatives.

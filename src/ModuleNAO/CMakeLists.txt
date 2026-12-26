@@ -15,6 +15,7 @@ list(
   ${NAO_PATH}/two_center_bundle.cpp
   ${NAO_PATH}/two_center_integrator.cpp
   ${NAO_PATH}/two_center_table.cpp
+  ${BASE_PATH}/parallel_shared_memory.cpp
   # dependency
   ${ABACUS_SOURCE_DIR}/source_base/kernels/math_ylm_op.cpp
   ${ABACUS_SOURCE_DIR}/source_base/kernels/math_kernel_op.cpp
@@ -23,6 +24,12 @@ list(
   ${ABACUS_SOURCE_DIR}/source_base/module_device/device.cpp
   ${ABACUS_SOURCE_DIR}/source_base/module_device/device_helpers.cpp)
 add_library(naopack SHARED ${_naos})
+
+# Only enable the window API. Orbital loading must remain rank-local.
+if(PYABACUS_MPI OR PYABACUS_RI)
+  target_compile_definitions(naopack PUBLIC ABACUS_MPI_SHARED_MEMORY)
+  target_link_libraries(naopack MPI::MPI_CXX)
+endif()
 
 # link math_libs
 if(MKL_FOUND)

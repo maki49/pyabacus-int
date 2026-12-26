@@ -9,6 +9,7 @@ from operator import index
 import numpy as np
 from numpy.typing import NDArray
 from pyabacus._geometry import real_array
+from pyabacus._sharing import shared_inputs
 from . import _weighted
 from ._projectors import read_projectors, ProjectorInfo
 from pyabacus.ModuleBase import SphericalBesselTransformer
@@ -158,6 +159,24 @@ class RadialCollection(_RadialCollection):
     def nchi(self, *args, **kwargs):
         return super().nchi(*args, **kwargs)
     
+
+def _radial_signature(basis):
+    """Include values as well as labels. Equal table shapes do not imply equal integrals."""
+    from hashlib import sha256
+
+    digest = sha256()
+    for it in range(basis.ntype):
+        for l in range(basis.lmax(it)+1):
+            for zeta in range(basis.nzeta(it, l)):
+                f = basis(it, l, zeta)
+                if f.nk < 2:
+                    raise ValueError("radial functions need a reciprocal grid")
+                digest.update(np.array([it, l, zeta, f.nr, f.nk, f.pr, f.pk, f.is_fft_compliant], np.int64))
+                for data in (f.rgrid, f.rvalue, f.kgrid, f.kvalue):
+                    digest.update(data)
+    return basis.ntype, digest.digest()
+
+
 class TwoCenterIntegrator(_TwoCenterIntegrator):
     """Tabulate two-center integrals between two radial collections.
 
@@ -169,6 +188,30 @@ class TwoCenterIntegrator(_TwoCenterIntegrator):
     def __init__(self) -> None:
         super().__init__()
     
+    @property
+    def shared_table_bytes(self):
+        """Node-shared radial values and spline derivatives, including weighted tables."""
+        return self._shared_bytes + sum(t.shared_table_bytes for t in self._weighted_tables())
+
+    def _weighted_tables(self):
+        if getattr(self, "_moment", None) is not None:
+            yield self._moment[0]
+        if getattr(self, "_wave", None) and self._wave[0]:
+            yield self._wave[1]
+
+    def close(self):
+        """Release radial tables. Shared tables must be closed collectively."""
+        for table in self._weighted_tables():
+            table.close()
+        self._moment = self._wave = None
+        self._close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
+
     def tabulate(
         self, 
         bra: 'RadialCollection', 
@@ -179,6 +222,7 @@ class TwoCenterIntegrator(_TwoCenterIntegrator):
         *,
         with_first_moment: bool = False,
         plane_wave=None,
+        comm=None,
     ) -> None:
         """
         Prepare radial tables for the bra and ket collections.
@@ -189,9 +233,28 @@ class TwoCenterIntegrator(_TwoCenterIntegrator):
         first moments relative to the bra centre on the same grids.
         For Rayleigh integrals supply plane_wave=(magnitude, lmax) with
         magnitude in inverse Bohr and a nonnegative angular cutoff.
+
+        With an mpi4py intracommunicator, tabulation and close() are collective.
+        Use identical bases and options on all participating ranks. Each node
+        builds one copy of the radial values and derivatives. Lookups stay local.
+        Omit comm for private storage. Use a context manager or close all
+        shared tables in the same order before finalizing MPI.
         """
-        self._moment = None
-        self._wave = None
+        if comm is not None:
+            def prepare():
+                if op not in ("S", "T", "I", "U") or index(nr) < 3 or not np.isfinite(cutoff) or cutoff <= 0:
+                    raise ValueError("invalid two-center operator or mesh")
+                wave = None if plane_wave is None else (float(plane_wave[0]), index(plane_wave[1]))
+                return op, index(nr), float(cutoff), bool(with_first_moment), wave
+
+            def fingerprint(settings):
+                left = _radial_signature(bra)
+                return settings, left, left if ket is bra else _radial_signature(ket)
+
+            _, nr, cutoff, with_first_moment, plane_wave = shared_inputs(comm, "two-center", prepare, fingerprint)
+            if comm.size == 1:
+                comm = None
+        self.close()
         if plane_wave is not None:
             magnitude, lmax = plane_wave
             magnitude, lmax = float(magnitude), index(lmax)
@@ -205,7 +268,7 @@ class TwoCenterIntegrator(_TwoCenterIntegrator):
                 weighted, maps = _weighted.wave_basis(bra, magnitude, lmax)
                 channels = [weighted.orbital_indices(it) for it in range(bra.ntype)]
                 table = TwoCenterIntegrator()
-                table.tabulate(weighted, ket, "S", nr, cutoff)
+                table.tabulate(weighted, ket, "S", nr, cutoff, comm=comm)
                 self._wave = (magnitude, table, channels, maps, lmax)
         if with_first_moment:
             if op != "S":
@@ -214,9 +277,9 @@ class TwoCenterIntegrator(_TwoCenterIntegrator):
                 bra._moment_basis = _weighted.moment_basis(bra)
             weighted, transforms = bra._moment_basis
             table = TwoCenterIntegrator()
-            table.tabulate(weighted, ket, "S", nr, cutoff)
+            table.tabulate(weighted, ket, "S", nr, cutoff, comm=comm)
             self._moment = table, transforms
-        super().tabulate(bra, ket, op, nr, cutoff)
+        super().tabulate(bra, ket, op, nr, cutoff, comm)
 
     def first_moment_batch(self, bra, ket, displacements):
         """Return overlap and <bra|r - bra centre|ket> in Bohr.
