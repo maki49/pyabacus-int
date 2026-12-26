@@ -118,3 +118,21 @@ def test_selected_points_and_bands(grid):
     for bad in ([-1], [0.2], [8*12*16], [[0]]):
         with pytest.raises(ValueError):
             list(grid.tiles(points=bad))
+
+
+def test_multiblock_selection(grid):
+    k = np.array([[.19, -.07, .31]])
+    c = np.arange(grid.nao*6).reshape(1, grid.nao, 6)[..., ::2]
+    phi, dphi = samples(grid, k[0])
+    points = np.random.default_rng(42).integers(len(phi), size=2401, dtype=np.int32)[::-2]
+    expected = phi @ c[0]
+    actual, grad = grid.sample_bloch(k, c, points, gradients=True, block_size=97)
+    np.testing.assert_allclose(actual[0], expected[points], atol=2.e-12, rtol=0.)
+    np.testing.assert_allclose(grad[0], dphi[:, points] @ c[0], atol=2.e-12, rtol=0.)
+    np.testing.assert_allclose(grid.sample_bloch(k, c, None)[0], expected, atol=2.e-12, rtol=0.)
+    assert grid.sample_bloch(k, c[..., :0], points).shape == (1, len(points), 0)
+    for invalid in ([-1], [len(phi)], [0.4], [[0]]):
+        with pytest.raises(ValueError):
+            grid.sample_bloch(k, c, invalid)
+    with pytest.raises(ValueError):
+        grid.sample_bloch(k, c, points, block_size=0)

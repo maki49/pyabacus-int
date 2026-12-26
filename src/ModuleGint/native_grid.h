@@ -64,6 +64,9 @@ class NativeGrid
 
     using Wave = std::array<double, 3>;
     using Complex = std::complex<double>;
+    void sample_bloch(const std::vector<Wave> &kpoints, const Complex *coeff, std::size_t bands,
+                      const std::ptrdiff_t *points, std::size_t count, int block_size,
+                      Complex *out, Complex *grad) const;
     void basis_density_q(const double *dm, int channels, const std::vector<Wave> &waves,
                          const std::vector<int> &atoms, Complex *out) const;
     void density_q(const Complex *dm, const Wave &q, Complex *rho) const;

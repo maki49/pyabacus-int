@@ -150,6 +150,9 @@ class GridIntegrator:
         kpoints has shape (nk,3) in fractional coordinates. coeff has shape
         (nk,nao,nband). Return (nk,npoint,nband) complex values. With gradients
         return a pair of values and Cartesian gradients (nk,3,npoint,nband).
+        Each CPU worker owns a block of output rows, including repeated
+        indices. Pass None for the full local box. The caller owns any
+        symmetry operations used to choose points or expand the result.
         """
         k = real_array(kpoints, "kpoints")
         c = np.asarray(coeff)
@@ -157,24 +160,8 @@ class GridIntegrator:
                 or c.dtype.kind not in "iufc"):
             raise ValueError("expected (nk,3) kpoints and (nk,nao,nband) coefficients")
         selection = self._point_indices(points)
-        size = self._size if selection is None else len(selection)
-        result = np.zeros((len(k), size, c.shape[-1]), complex)
-        grad = np.zeros((len(k), 3, size, c.shape[-1]), complex) if gradients else None
-        phases = {}
-        for part, images in self.tiles(block_size, gradients, points=selection):
-            for image in images:
-                r = image.translation
-                if r not in phases:
-                    phases[r] = np.exp(2j*np.pi*(k @ r))
-                for ik, factor in enumerate(phases[r]):
-                    # Apply the phase to the narrow coefficient block, never to the full mesh.
-                    for start in range(0, c.shape[2], 64):
-                        bands = slice(start, start+64)
-                        local = factor*c[ik, image.orbitals, bands]
-                        result[ik, part, bands] += image.values @ local
-                        if gradients:
-                            grad[ik, :, part, bands] += image.gradients @ local
-        return (result, grad) if gradients else result
+        _check_block_size(block_size)
+        return self._native.sample_bloch(k, c, selection, gradients, min(int(block_size), 4096))
 
     def cal_gint_rho_q(self, values, q):
         """CPU Bloch density from directed complex blocks with bra k+q and ket k.

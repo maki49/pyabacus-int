@@ -1,5 +1,6 @@
 #include "native_grid.h"
 #include "source_base/constants.h"
+#include "source_base/module_external/blas_connector.h"
 #include "source_hamilt/module_gint/phi_operator.h"
 
 #include <algorithm>
@@ -238,6 +239,124 @@ void NativeGrid::basis_density_q(const double *dm, int channels, const std::vect
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+void NativeGrid::sample_bloch(const std::vector<Wave> &kpoints, const Complex *coeff, std::size_t bands,
+                              const std::ptrdiff_t *points, std::size_t count, int block_size,
+                              Complex *out, Complex *grad) const
+{
+    using ModuleGint::Vec3d;
+    if (!count || !bands || kpoints.empty())
+        return;
+    struct Centre
+    {
+        const ModuleGint::GintAtom *atom;
+        Vec3d position;
+        int offset;
+        std::vector<Complex> phases;
+    };
+    std::vector<Centre> centres;
+    for (const auto &entry : sampling_images())
+    {
+        const auto *atom = entry.second;
+        const Vec3i &r = atom->get_R();
+        const auto position = atom->get_atom()->tau[atom->get_ia()] + Vec3d(r.x, r.y, r.z)*cell_.latvec;
+        Centre image{atom, position, ao_offsets_[entry.first.first], {}};
+        // Recover the supplied atom's cell convention for unwrapped sites.
+        for (const auto &k : kpoints)
+            image.phases.push_back(phase(k, entry.first.second));
+        centres.push_back(std::move(image));
+    }
+
+    const std::size_t plane = count*bands;
+    const int components = grad ? 4 : 1;
+    const std::ptrdiff_t blocks = (count-1)/block_size + 1;
+#pragma omp parallel if(blocks > 1 && count >= 128)
+    {
+        std::vector<Vec3d> cartesian, delta;
+        std::vector<int> rows;
+        std::vector<double> phi, packed, product;
+#pragma omp for schedule(dynamic)
+        for (std::ptrdiff_t block = 0; block < blocks; ++block)
+        {
+            const std::size_t first = block*block_size;
+            const int n = std::min<std::size_t>(block_size, count-first);
+            cartesian.resize(n);
+            for (int row = 0; row < n; ++row)
+            {
+                const auto index = points ? points[first+row] : first+row;
+                const auto xy = index / extent_[2];
+                const Vec3d frac((origin_[0]+xy/extent_[1])/double(mesh_[0]),
+                                 (origin_[1]+xy%extent_[1])/double(mesh_[1]),
+                                 (origin_[2]+index%extent_[2])/double(mesh_[2]));
+                cartesian[row] = frac*cell_.latvec;
+            }
+            for (std::size_t k = 0; k < kpoints.size(); ++k)
+            {
+                std::fill_n(out + k*plane + first*bands, n*bands, Complex{});
+                if (grad)
+                    for (int axis = 0; axis < 3; ++axis)
+                        std::fill_n(grad + (3*k+axis)*plane + first*bands, n*bands, Complex{});
+            }
+            for (const auto &image : centres)
+            {
+                const int nw = image.atom->get_nw();
+                const double cutoff = image.atom->get_rcut();
+                rows.clear();
+                delta.clear();
+                for (int row = 0; row < n; ++row)
+                {
+                    const Vec3d dr = cartesian[row]-image.position;
+                    if (dr.norm2() <= cutoff*cutoff)
+                    {
+                        rows.push_back(row);
+                        delta.push_back(dr);
+                    }
+                }
+                const int m = rows.size();
+                if (!m)
+                    continue;
+                // set_phi and set_phi_dphi use different radial interpolants.
+                const std::size_t stride = delta.size()*nw;
+                phi.resize(components*stride);
+                image.atom->set_phi(delta, nw, phi.data());
+                if (grad)
+                    image.atom->set_phi_dphi<double>(delta, nw, nullptr, phi.data()+stride,
+                                                     phi.data()+2*stride, phi.data()+3*stride);
+
+                // A single real GEMM covers the occupied points, all requested
+                // components and both parts of each complex band coefficient.
+                for (std::size_t k = 0; k < kpoints.size(); ++k)
+                    for (std::size_t start = 0; start < bands; start += 64)
+                    {
+                        const int width = std::min<std::size_t>(bands-start, 64);
+                        packed.resize(nw*2*width);
+                        product.resize(components*m*2*width);
+                        const Complex *c = coeff + (k*nao()+image.offset)*bands + start;
+                        for (int j = 0; j < nw; ++j)
+                            for (int b = 0; b < width; ++b)
+                            {
+                                const Complex z = image.phases[k]*c[j*bands+b];
+                                packed[2*(j*width+b)] = z.real();
+                                packed[2*(j*width+b)+1] = z.imag();
+                            }
+                        BlasConnector::gemm('N', 'N', components*m, 2*width, nw, 1., phi.data(), nw,
+                                            packed.data(), 2*width, 0., product.data(), 2*width);
+                        for (int a = 0; a < components; ++a)
+                        {
+                            Complex *field = a ? grad+(3*k+a-1)*plane : out+k*plane;
+                            for (int row = 0; row < m; ++row)
+                            {
+                                Complex *dest = field + (first+rows[row])*bands + start;
+                                const double *src = product.data() + (a*m+row)*2*width;
+                                for (int b = 0; b < width; ++b)
+                                    dest[b] += Complex(src[2*b], src[2*b+1]);
+                            }
+                        }
+                    }
             }
         }
     }

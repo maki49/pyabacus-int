@@ -109,6 +109,46 @@ py::array_t<double> cal_gint_vl(NativeGrid &grid, const RealArray &field, bool g
 
 using ComplexArray = py::array_t<NativeGrid::Complex, py::array::c_style | py::array::forcecast>;
 
+py::object sample_bloch(const NativeGrid &grid, const std::vector<NativeGrid::Wave> &kpoints,
+                        const ComplexArray &coeff, const py::object &points, bool gradients, int block_size)
+{
+    const py::ssize_t nk = kpoints.size();
+    if (coeff.ndim() != 3 || coeff.shape(0) != nk || coeff.shape(1) != grid.nao() || block_size < 1)
+        throw py::value_error("expected (nk,nao,nband) coefficients and a positive block size");
+    const auto &mesh = grid.mesh();
+    const py::ssize_t volume = static_cast<py::ssize_t>(mesh[0])*mesh[1]*mesh[2];
+    using Indices = py::array_t<std::ptrdiff_t, py::array::c_style | py::array::forcecast>;
+    Indices selection;
+    const std::ptrdiff_t *indices = nullptr;
+    py::ssize_t count = volume;
+    if (!points.is_none())
+    {
+        selection = points.cast<Indices>();
+        if (selection.ndim() != 1)
+            throw py::value_error("expected flat local grid indices");
+        indices = selection.data();
+        count = selection.size();
+        for (py::ssize_t i = 0; i < count; ++i)
+            if (indices[i] < 0 || indices[i] >= volume)
+                throw py::value_error("point outside the local grid");
+    }
+    const auto bands = coeff.shape(2);
+    ComplexArray values({nk, count, bands});
+    ComplexArray grad;
+    if (gradients)
+        grad = ComplexArray({nk, py::ssize_t(3), count, bands});
+    auto *out = values.mutable_data();
+    auto *derivatives = gradients ? grad.mutable_data() : nullptr;
+    const auto *data = coeff.data();
+    {
+        py::gil_scoped_release release;
+        grid.sample_bloch(kpoints, data, bands, indices, count, block_size, out, derivatives);
+    }
+    if (gradients)
+        return py::make_tuple(values, grad);
+    return values;
+}
+
 ComplexArray density_q(const NativeGrid &grid, const ComplexArray &dm, const NativeGrid::Wave &q)
 {
     const auto &mesh = grid.mesh();
@@ -326,6 +366,7 @@ PYBIND11_MODULE(_gint_pack, m)
         .def("sampled_blocks", &NativeGrid::sampled_blocks)
         .def_property_readonly("ao_offsets", &NativeGrid::ao_offsets)
         .def("sampling_images", &sampling_images)
+        .def("sample_bloch", &sample_bloch)
         .def("basis_density_q", &basis_density_q)
         .def("density_q", &density_q)
         .def("project_q", &project_q)

@@ -89,6 +89,9 @@ set(TARGET_PACK pyabacus)
 if(NOT TARGET OpenMP::OpenMP_CXX)
   find_package(OpenMP COMPONENTS CXX)
 endif()
+if(TARGET OpenMP::OpenMP_CXX)
+  target_link_libraries(base PRIVATE OpenMP::OpenMP_CXX)
+endif()
 
 # add subdirectories for submodules
 add_subdirectory(${PROJECT_SOURCE_DIR}/src/ModuleNAO)
