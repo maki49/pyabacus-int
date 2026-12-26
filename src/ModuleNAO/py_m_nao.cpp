@@ -1,16 +1,17 @@
 #include "../utils/pybind_utils.h"
 #include "../utils/table_sharing.h"
+#include "two_center.h"
 #include "source_base/vector3.h"
 #include "source_basis/module_ao/orb_nonlocal.h"
 #include "source_basis/module_nao/radial_collection.h"
 #include "source_basis/module_nao/real_gaunt_table.h"
-#include <algorithm>
-#include "source_basis/module_nao/two_center_integrator.h"
 
+#include <pybind11/complex.h>
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <string>
@@ -30,111 +31,98 @@ namespace
 using Labels = py::array_t<int, py::array::c_style>;
 using Positions = py::array_t<double, py::array::c_style>;
 
-void validate_pair(const TwoCenterIntegrator& table, const int* a, const int* b)
+using pyabacus::Complex;
+using pyabacus::Polarization;
+using pyabacus::TwoCenterTables;
+using pyabacus::Vec3;
+using Shape = std::vector<py::ssize_t>;
+
+void check_positions(const Positions& xyz)
 {
-    if (!table.has_pair(a, b))
-    {
-        throw py::value_error("orbital label outside the tabulated bra or ket basis");
-    }
+    if (xyz.ndim() != 2 || xyz.shape(1) != 3)
+        throw py::value_error("expected (n, 3) Cartesian vectors");
+    for (py::ssize_t i = 0; i < xyz.size(); ++i)
+        if (!std::isfinite(xyz.data()[i]))
+            throw py::value_error("Cartesian vectors must be finite");
 }
 
-void evaluate_pair(const TwoCenterIntegrator& table, const int* a, const int* b, const ModuleBase::Vector3<double>& r,
-                   py::ssize_t i, double* values, double* gradients)
+// The GIL serializes mutations of the shared radial and Gaunt tables during native OpenMP reads.
+pyabacus::PairBatch batch(const Labels& bra, const Labels& ket, const Positions& xyz)
 {
-    double* value = values + i;
-    double* derivative = gradients ? gradients + 3 * i : nullptr;
-    table.calculate(a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3], r, value, derivative);
+    if (bra.ndim() != 2 || bra.shape(1) != 4 || ket.ndim() != 2 || ket.shape(1) != 4)
+        throw py::value_error("expected (n, 4) orbital labels");
+    check_positions(xyz);
+    return {std::size_t(bra.shape(0)), std::size_t(ket.shape(0)), std::size_t(xyz.shape(0)),
+            bra.data(), ket.data(), xyz.data()};
 }
 
-py::tuple calculate_batch(const TwoCenterIntegrator& table, const Labels& bra, const Labels& ket,
-                          const Positions& displacements, bool cal_grad, bool pairwise)
+py::tuple calculate_batch(const TwoCenterTables& tables, const Labels& bra, const Labels& ket,
+                          const Positions& xyz, bool cal_grad, bool pairwise)
 {
-    if (bra.ndim() != 2 || bra.shape(1) != 4 || ket.ndim() != 2 || ket.shape(1) != 4
-        || displacements.ndim() != 2 || displacements.shape(1) != 3)
-    {
-        throw py::value_error("expected (n, 4) orbital labels and (nR, 3) displacements");
-    }
-    const py::ssize_t nr = displacements.shape(0);
-    const py::ssize_t nbra = bra.shape(0);
-    const py::ssize_t nket = ket.shape(0);
-    if (pairwise && (nbra != nr || nket != nr))
-    {
-        throw py::value_error("pairwise batches require the same number of bra, ket and displacement rows");
-    }
-    const double* xyz = displacements.data();
-    for (py::ssize_t i = 0; i < displacements.size(); ++i)
-    {
-        if (!std::isfinite(xyz[i]))
-        {
-            throw py::value_error("displacements must be finite");
-        }
-    }
-    std::vector<py::ssize_t> shape{nr};
+    const auto input = batch(bra, ket, xyz);
+    Shape shape{xyz.shape(0)};
     if (!pairwise)
-    {
-        shape.push_back(nbra);
-        shape.push_back(nket);
-    }
-    py::array_t<double> values(shape);
-    py::array_t<double> gradients;
-    double* grad = nullptr;
+        shape.insert(shape.end(), {bra.shape(0), ket.shape(0)});
+    py::array_t<double> values(shape), gradients;
     if (cal_grad)
     {
         shape.push_back(3);
         gradients = py::array_t<double>(shape);
-        grad = gradients.mutable_data();
     }
+    tables.calculate(input, pairwise, values.mutable_data(), cal_grad ? gradients.mutable_data() : nullptr);
+    if (cal_grad)
+        return py::make_tuple(values, gradients);
+    return py::make_tuple(values, py::none());
+}
 
-    const int* left = bra.data();
-    const int* right = ket.data();
-    double* out = values.mutable_data();
-    const py::ssize_t count = values.size();
-    // Keep Python table mutations serialized while the native workers read the radial and Gaunt tables.
-    if (pairwise)
-    {
-        for (py::ssize_t i = 0; i < count; ++i)
-        {
-            validate_pair(table, left + 4*i, right + 4*i);
-        }
-#pragma omp parallel for schedule(static) if(count > 1)
-        for (py::ssize_t i = 0; i < count; ++i)
-        {
-            const double* xyz_i = xyz + 3*i;
-            const ModuleBase::Vector3<double> r(xyz_i[0], xyz_i[1], xyz_i[2]);
-            evaluate_pair(table, left + 4*i, right + 4*i, r, i, out, grad);
-        }
-    }
-    else if (count > 0)
-    {
-        // Tabulation includes the Cartesian product of both orbital collections.
-        for (py::ssize_t a = 0; a < nbra; ++a)
-        {
-            validate_pair(table, left + 4*a, right);
-        }
-        for (py::ssize_t b = 0; b < nket; ++b)
-        {
-            validate_pair(table, left, right + 4*b);
-        }
-#pragma omp parallel for collapse(3) schedule(static) if(count > 1)
-        for (py::ssize_t ir = 0; ir < nr; ++ir)
-        {
-            for (py::ssize_t a = 0; a < nbra; ++a)
-            {
-                for (py::ssize_t b = 0; b < nket; ++b)
-                {
-                    const double* xyz_i = xyz + 3*ir;
-                    const ModuleBase::Vector3<double> r(xyz_i[0], xyz_i[1], xyz_i[2]);
-                    const py::ssize_t i = (ir*nbra + a)*nket + b;
-                    evaluate_pair(table, left + 4*a, right + 4*b, r, i, out, grad);
-                }
-            }
-        }
-    }
+py::tuple first_moment_batch(const TwoCenterTables& tables, const Labels& bra, const Labels& ket,
+                             const Positions& xyz, const Vec3& center)
+{
+    const auto input = batch(bra, ket, xyz);
+    Shape shape{xyz.shape(0), bra.shape(0), ket.shape(0)};
+    py::array_t<double> overlap(shape);
+    shape.push_back(3);
+    py::array_t<double> moment(shape);
+    tables.moments(input, center, overlap.mutable_data(), moment.mutable_data());
+    return py::make_tuple(overlap, moment);
+}
+
+py::tuple plane_wave_batch(const TwoCenterTables& tables, const Labels& bra, const Labels& ket,
+                           const Positions& xyz, const Vec3& wave, const Vec3& center,
+                           bool cal_grad, bool momentum, const py::object& polarization)
+{
+    if ((cal_grad && momentum) || (!momentum && !polarization.is_none()))
+        throw py::value_error("invalid plane-wave output selection");
+    const auto input = batch(bra, ket, xyz);
+    const auto pol = polarization.is_none() ? Polarization{} : polarization.cast<Polarization>();
+    Shape shape{xyz.shape(0), bra.shape(0), ket.shape(0)};
+    if (momentum && polarization.is_none())
+        shape.push_back(3);
+    py::array_t<Complex> values(shape), gradients;
     if (cal_grad)
     {
-        return py::make_tuple(values, gradients);
+        shape.push_back(3);
+        gradients = py::array_t<Complex>(shape);
     }
+    tables.plane_wave(input, wave, center, momentum, polarization.is_none() ? nullptr : &pol,
+                      values.mutable_data(), cal_grad ? gradients.mutable_data() : nullptr);
+    if (cal_grad)
+        return py::make_tuple(values, gradients);
     return py::make_tuple(values, py::none());
+}
+
+py::tuple plane_wave_bloch_batch(const TwoCenterTables& tables, const Labels& bra, const Labels& ket,
+                                 const Positions& translations, const Positions& kpoints, const Vec3& wave,
+                                 const Vec3& left, const Vec3& right, const py::object& polarization)
+{
+    const auto input = batch(bra, ket, translations);
+    check_positions(kpoints);
+    const auto pol = polarization.is_none() ? Polarization{} : polarization.cast<Polarization>();
+    py::array_t<Complex> forward({kpoints.shape(0), bra.shape(0), ket.shape(0)});
+    py::array_t<Complex> reverse({kpoints.shape(0), ket.shape(0), bra.shape(0)});
+    tables.bloch(input, wave, left, right, polarization.is_none() ? nullptr : &pol,
+                 kpoints.shape(0), kpoints.data(), forward.mutable_data(), reverse.mutable_data());
+    return py::make_tuple(forward, reverse);
 }
 
 // UPF decoding supplies ABACUS radial data sorted by (l, izeta).
@@ -260,7 +248,7 @@ void bind_m_nao(py::module& m)
     m.attr("shared_tables_available") = false;
 #endif
     // Bind the TwoCenterIntegrator class
-    py::class_<TwoCenterIntegrator>(m, "TwoCenterIntegrator")
+    py::class_<TwoCenterTables>(m, "TwoCenterIntegrator")
         .def(py::init<>(), R"pbdoc(
     A class to compute two-center integrals.
 
@@ -284,10 +272,11 @@ void bind_m_nao(py::module& m)
     This is done by tabulating the radial part of the integrals on an r-space grid and the real Gaunt coefficients in advance.
     )pbdoc")
         .def("tabulate",
-             [](TwoCenterIntegrator& self, const RadialCollection& bra, const RadialCollection& ket,
-                char op, int nr, double cutoff, const py::object& comm) {
+             [](TwoCenterTables& self, const RadialCollection& bra, const RadialCollection& ket,
+                char op, int nr, double cutoff, const py::object& comm, bool moment, const py::object& wave) {
                  const auto sharing = pyabacus::table_sharing(comm);
-                 self.tabulate(bra, ket, op, nr, cutoff, sharing);
+                 const auto settings = wave.is_none() ? std::pair<double, int>{} : wave.cast<std::pair<double, int>>();
+                 self.tabulate(bra, ket, op, nr, cutoff, moment, !wave.is_none(), settings.first, settings.second, sharing);
              },
              R"pbdoc(
         Tabulates the radial part of a two-center integral.
@@ -304,14 +293,17 @@ void bind_m_nao(py::module& m)
              "op"_a,
              "nr"_a,
              "cutoff"_a,
-             "comm"_a = py::none())
-        .def("_close", &TwoCenterIntegrator::close)
-        .def_property_readonly("_shared_bytes", &TwoCenterIntegrator::shared_bytes)
+             "comm"_a = py::none(), "with_first_moment"_a = false, "plane_wave"_a = py::none())
+        .def("_close", &TwoCenterTables::close)
+        .def_property_readonly("_shared_bytes", &TwoCenterTables::shared_bytes)
+        .def("_first_moment_batch", &first_moment_batch)
+        .def("_plane_wave_batch", &plane_wave_batch)
+        .def("_plane_wave_bloch_batch", &plane_wave_bloch_batch)
         .def("_calculate_batch", &calculate_batch, "bra"_a.noconvert(), "ket"_a.noconvert(),
              "displacements"_a, "cal_grad"_a, "pairwise"_a)
         .def(
             "calculate",
-            [](TwoCenterIntegrator& self,
+            [](TwoCenterTables& self,
                const int itype1,
                const int l1,
                const int izeta1,
@@ -328,7 +320,7 @@ void bind_m_nao(py::module& m)
                 double out[1] = {0.0};
                 double grad_out[3] = {0.0, 0.0, 0.0};
                 double* grad_ptr = cal_grad ? grad_out : nullptr;
-                self.calculate(itype1, l1, izeta1, m1, itype2, l2, izeta2, m2, vR, out, grad_ptr);
+                self.bare.calculate(itype1, l1, izeta1, m1, itype2, l2, izeta2, m2, vR, out, grad_ptr);
                 py::array_t<double> out_array(1, out);
                 if (cal_grad)
                 {
@@ -394,7 +386,7 @@ void bind_m_nao(py::module& m)
             "cal_grad"_a = false)
         .def(
             "snap",
-            [](TwoCenterIntegrator& self,
+            [](TwoCenterTables& self,
                const int itype1,
                const int l1,
                const int izeta1,
@@ -407,7 +399,7 @@ void bind_m_nao(py::module& m)
                 ModuleBase::Vector3<double> vR(cvR[0], cvR[1], cvR[2]);
                 // TODO: check deriv & out memory allocation
                 std::vector<std::vector<double>> out;
-                self.snap(itype1, l1, izeta1, m1, itype2, vR, deriv, out);
+                self.bare.snap(itype1, l1, izeta1, m1, itype2, vR, deriv, out);
                 return out;
             },
             R"pbdoc(

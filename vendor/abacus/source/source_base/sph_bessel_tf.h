@@ -1,6 +1,7 @@
 #ifndef SPH_BESSEL_TF_H_
 #define SPH_BESSEL_TF_H_
 
+#include <functional>
 #include <memory>
 #include <fftw3.h>
 
@@ -162,6 +163,11 @@ public:
         const int p = 0
     ) const;
 
+
+    // FFT rows run in parallel with a separate, preplanned workspace per worker.
+    // With fft_grid == 0, direct transforms parallelize internally and reuse one cache.
+    static void transform_rows(std::size_t count, int fft_grid,
+        const std::function<void(std::size_t, const SphericalBesselTransformer&)>& transform);
 
     /// total heap usage (in bytes) from the FFTW buffer and tabulated jl
     size_t heap_usage() const;

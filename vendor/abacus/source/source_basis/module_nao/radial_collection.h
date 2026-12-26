@@ -4,6 +4,7 @@
 #include <numeric>
 #include <string>
 #include <memory>
+#include <vector>
 
 #include "source_basis/module_nao/radial_set.h"
 
@@ -25,6 +26,9 @@ class RadialCollection
 
     /// Builds the collection from (orbital) files.
     void build(const int nfile, const std::string* const file, const char ftype = '\0');
+
+    /// Take ownership of prepared radial sets in species order.
+    void build(std::vector<std::unique_ptr<RadialSet>> sets);
 
     /// Builds the collection from Numerical_Nonlocal objects.
     void build(const int ntype, Numerical_Nonlocal* const nls);

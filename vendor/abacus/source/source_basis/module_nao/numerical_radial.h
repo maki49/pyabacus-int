@@ -244,7 +244,7 @@ public:
                 const int nr_tab,           //!< [in] size of table grid
                 const double rmax_tab,      //!< [in] cutoff radius of table grid
                 const bool deriv = false,   //!< [in] if true, calculates the derivative of the table
-                const ModuleBase::SphericalBesselTransformer* direct_sbt = nullptr
+                const ModuleBase::SphericalBesselTransformer* workspace = nullptr
     ) const;
 
     /**
@@ -281,6 +281,17 @@ public:
     const double* kvalue() const { return kvalue_; }
     double pr() const { return pr_; }
     double pk() const { return pk_; }
+    /**
+     * @brief Checks whether the given two grids are FFT-compliant.
+     *
+     * @see is_fft_compliant_
+     */
+    static bool is_fft_compliant(const int nr,
+                                 const double* const rgrid,
+                                 const int nk,
+                                 const double* const kgrid,
+                                 const double tol = 1e-15
+                                 );
     bool is_fft_compliant() const { return is_fft_compliant_; }
     ModuleBase::SphericalBesselTransformer sbt() const { return sbt_; }
 
@@ -389,17 +400,6 @@ private:
     /// Checks whether a grid is uniform.
     static bool is_uniform(const int n, const double* const grid, const double tol = 1e-15);
 
-    /**
-     * @brief Checks whether the given two grids are FFT-compliant.
-     *
-     * @see is_fft_compliant_
-     */
-    static bool is_fft_compliant(const int nr,
-                                 const double* const rgrid,
-                                 const int nk,
-                                 const double* const kgrid,
-                                 const double tol = 1e-15
-                                 );
 };
 
 #endif

@@ -15,12 +15,15 @@ void TwoCenterIntegrator::tabulate(const RadialCollection& bra,
                                    const char op,
                                    const int nr,
                                    const double cutoff,
-                                   const Parallel_Common::SharedMemoryContext& sharing)
+                                   const Parallel_Common::SharedMemoryContext& sharing,
+                                   std::shared_ptr<const RealGauntTable> angular)
 {
     is_tabulated_ = false;
     op_ = op;
     table_.build(bra, ket, op, nr, cutoff, sharing);
-    RealGauntTable::instance().build(std::max(bra.lmax(), ket.lmax()));
+    angular_ = std::move(angular);
+    if (!angular_)
+        RealGauntTable::instance().build(std::max(bra.lmax(), ket.lmax()));
     is_tabulated_ = true;
 }
 
@@ -105,7 +108,7 @@ void TwoCenterIntegrator::calculate(const int itype1,
 
         for (int m = -l; m <= l; ++m)
         {
-            double G = RealGauntTable::instance()(l1, l2, l, m1, m2, m);
+            double G = gaunt()(l1, l2, l, m1, m2, m);
             int lm_idx = ylm_index(l, m);
 
             if (out)

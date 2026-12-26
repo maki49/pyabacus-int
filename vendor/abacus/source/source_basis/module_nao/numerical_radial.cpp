@@ -351,7 +351,7 @@ void NumericalRadial::radtab(const char op,
                              const int nr_tab,
                              const double rmax_tab,
                              const bool deriv,
-                             const ModuleBase::SphericalBesselTransformer* direct_sbt) const
+                             const ModuleBase::SphericalBesselTransformer* workspace) const
 {
 #ifdef __DEBUG
     assert(op == 'S' || op == 'I' || op == 'T' || op == 'U');
@@ -388,13 +388,13 @@ void NumericalRadial::radtab(const char op,
     default:; // for overlap integral op_pk = 0
     }
 
+    const auto& transform = workspace ? *workspace : sbt_;
     if (use_radrfft)
     {
-        sbt_.radrfft(l, nk_, kmax(), fk, table, pk_ + ket.pk_ + op_pk);
+        transform.radrfft(l, nk_, kmax(), fk, table, pk_ + ket.pk_ + op_pk);
     }
     else
     {
-        const auto& transform = direct_sbt ? *direct_sbt : sbt_;
         transform.direct(l, nk_, kgrid_, fk, nr_tab, rgrid_tab, table, pk_ + ket.pk_ + op_pk);
     }
 

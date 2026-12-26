@@ -135,15 +135,24 @@ void RadialCollection::iter_build()
 
 void RadialCollection::build(const int ntype, Numerical_Nonlocal* const nls)
 {
+    std::vector<std::unique_ptr<RadialSet>> sets(ntype);
+    for (int itype = 0; itype < ntype; ++itype)
+    {
+        sets[itype].reset(new BetaRadials);
+        sets[itype]->build(nls[itype], itype);
+    }
+    build(std::move(sets));
+}
+
+void RadialCollection::build(std::vector<std::unique_ptr<RadialSet>> sets)
+{
     cleanup();
-    ntype_ = ntype;
+    ntype_ = sets.size();
     radset_ = new RadialSet*[ntype_];
 
     for (int itype = 0; itype < ntype_; ++itype)
     {
-        radset_[itype] = new BetaRadials;
-        radset_[itype]->build(nls[itype], itype);
-
+        radset_[itype] = sets[itype].release();
         lmax_ = std::max(lmax_, radset_[itype]->lmax());
         nchi_ += radset_[itype]->nchi();
         nzeta_max_ = std::max(nzeta_max_, radset_[itype]->nzeta_max());

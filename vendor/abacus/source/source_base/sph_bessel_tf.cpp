@@ -6,6 +6,9 @@
 #include <numeric>
 #include <cassert>
 #include <complex>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 
 #include "source_base/math_integral.h"
 #include "source_base/math_sphbes.h"
@@ -22,6 +25,7 @@ class SphericalBesselTransformer::Impl
 public:
 
     Impl(const bool cache_enabled = false);
+    void prepare_fft(int ngrid) { _rfft_prepare(2 * (ngrid - 1)); }
     ~Impl() { _rfft_clear(); };
 
     Impl(Impl const&) = delete;
@@ -441,6 +445,33 @@ SphericalBesselTransformer::SphericalBesselTransformer(const bool cache_enabled)
     : impl_(new Impl(cache_enabled))
 {}
 
+
+void SphericalBesselTransformer::transform_rows(
+    std::size_t count, int fft_grid,
+    const std::function<void(std::size_t, const SphericalBesselTransformer&)>& transform)
+{
+#ifdef _OPENMP
+    if (fft_grid && count > 1 && omp_get_max_threads() > 1)
+    {
+        // FFTW planning and destruction are serial. Only the executions overlap.
+        const int workers = std::min<std::size_t>(count, omp_get_max_threads());
+        std::vector<SphericalBesselTransformer> work;
+        work.reserve(workers);
+        for (int i = 0; i < workers; ++i)
+        {
+            work.emplace_back(true);
+            work.back().impl_->prepare_fft(fft_grid);
+        }
+#pragma omp parallel for schedule(static) num_threads(workers)
+        for (std::size_t i = 0; i < count; ++i)
+            transform(i, work[omp_get_thread_num()]);
+        return;
+    }
+#endif
+    SphericalBesselTransformer work(true);
+    for (std::size_t i = 0; i < count; ++i)
+        transform(i, work);
+}
 
 void SphericalBesselTransformer::radrfft(
     const int l,

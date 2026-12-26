@@ -5,12 +5,13 @@
 #include <map>
 
 #include <ATen/tensor.h>
+#include "source_base/parallel_shared_memory.h"
 
 /*!
  * @brief Table of Gaunt coefficients of real spherical harmonics.
  *
  * This class computes and tabulates the Gaunt coefficients of real spherical harmonics
- * used in two-center integrals. The implementation follows the singleton pattern.
+ * used in two-center integrals. The default table is a process-wide singleton.
  *
  * Usage:
  *
@@ -66,6 +67,11 @@ class RealGauntTable
      *                                                                                  */
     void build(const int lmax);
 
+    /// Immutable rectangular table, with a lifetime tied to the calling integrators.
+    static std::shared_ptr<const RealGauntTable> for_pair(
+        int left, int right, const Parallel_Common::SharedMemoryContext& sharing);
+    std::size_t shared_bytes() const { return shared_ ? shared_->size() * sizeof(double) : 0; }
+
     /// gets the tabulated real Gaunt coefficient
     const double& operator()(const int l1, const int l2, const int l3, const int m1, const int m2, const int m3) const;
 
@@ -76,7 +82,7 @@ class RealGauntTable
     size_t memory() const
     {
         return gaunt_table_.size() * (6 * sizeof(int) + sizeof(double)) 
-                + real_gaunt_table_.NumElements() * sizeof(double);
+                + real_gaunt_table_.NumElements() * sizeof(double) + shared_bytes();
     }
 
 
@@ -115,6 +121,9 @@ class RealGauntTable
      * selection rule and satisfy l1 >= l2 >= l3 && m3 >= 0 are stored.
      *                                                                                  */
     std::map<std::array<int, 6>, double> gaunt_table_;
+
+    std::shared_ptr<const Parallel_Common::SharedDoubleBuffer> shared_;
+    int stride2_ = 0, stride3_ = 0;
 
     /// table of real Gaunt coefficients
     container::Tensor real_gaunt_table_{container::DataType::DT_DOUBLE, container::TensorShape({0})};

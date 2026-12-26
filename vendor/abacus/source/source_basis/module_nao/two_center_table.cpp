@@ -72,14 +72,29 @@ void TwoCenterTable::build(const RadialCollection& bra,
             private_.resize(2*plane);
             data = private_.data();
         }
-        // Assign whole angular orders to preserve the per-build j_l cache.
-        ModuleBase::SphericalBesselTransformer transform(true);
+        if (!ntab_)
+            return;
+        const auto& ref = **bra.cbegin();
+        const bool fft = NumericalRadial::is_fft_compliant(nr_, rgrid_, ref.nk(), ref.kgrid());
+        struct Row
+        {
+            const NumericalRadial *a, *b;
+            int l;
+            double* out;
+        };
+        std::vector<Row> rows;
         two_center_loop(bra, ket, [&](auto a, auto b, int l)
         {
-            if (l % size != rank)
-                return;
-            double* row = data + static_cast<size_t>(table_index(a, b, l))*nr_;
-            _tabulate(a, b, l, transform, row, row + plane);
+            const int index = table_index(a, b, l);
+            // Split FFT rows evenly. Keep each direct Bessel order on one rank for cache reuse.
+            if ((fft ? index : l) % size == rank)
+                rows.push_back({a, b, l, data + static_cast<size_t>(index) * nr_});
+        });
+        ModuleBase::SphericalBesselTransformer::transform_rows(rows.size(), fft ? nr_ : 0,
+            [&](std::size_t i, const ModuleBase::SphericalBesselTransformer& transform)
+        {
+            const auto& row = rows[i];
+            _tabulate(row.a, row.b, row.l, transform, row.out, row.out + plane);
         });
     });
 }

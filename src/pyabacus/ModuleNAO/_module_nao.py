@@ -10,7 +10,6 @@ import numpy as np
 from numpy.typing import NDArray
 from pyabacus._geometry import real_array
 from pyabacus._sharing import shared_inputs
-from . import _weighted
 from ._projectors import read_projectors, ProjectorInfo
 from pyabacus.ModuleBase import SphericalBesselTransformer
 from typing import overload, List, Tuple
@@ -37,7 +36,6 @@ class RadialCollection(_RadialCollection):
         Load one file per species in ``file_list`` order.
         Use ``ftype="o"`` for ABACUS orbital files.
         """
-        self._moment_basis = None
         super().build(nfile, file_list, ftype)
 
     def orbital_indices(self, itype):
@@ -62,7 +60,6 @@ class RadialCollection(_RadialCollection):
         if not decoded:
             raise ValueError("at least one projector file is required")
         radial_data, metadata = zip(*decoded)
-        self._moment_basis = None
         self._build_projector_radials(radial_data)
         return list(metadata)
     
@@ -74,7 +71,6 @@ class RadialCollection(_RadialCollection):
         """
         Share a spherical Bessel transformer across the collection.
         """
-        self._moment_basis = None
         super().set_transformer(sbt, update)
     
     def set_uniform_grid(
@@ -92,7 +88,6 @@ class RadialCollection(_RadialCollection):
         interpolates existing samples. Set ``enable_fft=True`` to also
         prepare the matching grid and values in the other space.
         """
-        self._moment_basis = None
         super().set_uniform_grid(for_r_space, ngrid, cutoff, mode, enable_fft)
     
     def set_grid(
@@ -105,7 +100,6 @@ class RadialCollection(_RadialCollection):
         """
         Sets a common grid for all RadialSet objects
         """
-        self._moment_basis = None
         super().set_grid(for_r_space, ngrid, grid, mode)
     
     def __call__(
@@ -177,6 +171,33 @@ def _radial_signature(basis):
     return basis.ntype, digest.digest()
 
 
+def _labels(rows):
+    rows = np.asarray(rows)
+    if rows.dtype.kind not in "iu":
+        raise ValueError("orbital labels must be integers")
+    if not np.can_cast(rows.dtype, np.intc, casting="safe") and rows.size:
+        limits = np.iinfo(np.intc)
+        if rows.min() < limits.min or rows.max() > limits.max:
+            raise ValueError("orbital label outside native integer range")
+    return np.ascontiguousarray(rows, dtype=np.intc)
+
+
+def _vector(values, name):
+    vector = real_array(values, name)
+    if vector.shape != (3,):
+        raise ValueError(f"{name} must be a Cartesian vector of length 3")
+    return vector
+
+
+def _polarization(values):
+    if values is None:
+        return None
+    vector = np.asarray(values)
+    if vector.shape != (3,) or vector.dtype.kind not in "fiuc" or not np.isfinite(vector).all():
+        raise ValueError("polarization must be a finite Cartesian vector of length 3")
+    return np.asarray(vector, dtype=complex)
+
+
 class TwoCenterIntegrator(_TwoCenterIntegrator):
     """Tabulate two-center integrals between two radial collections.
 
@@ -190,20 +211,11 @@ class TwoCenterIntegrator(_TwoCenterIntegrator):
     
     @property
     def shared_table_bytes(self):
-        """Node-shared radial values and spline derivatives, including weighted tables."""
-        return self._shared_bytes + sum(t.shared_table_bytes for t in self._weighted_tables())
-
-    def _weighted_tables(self):
-        if getattr(self, "_moment", None) is not None:
-            yield self._moment[0]
-        if getattr(self, "_wave", None) and self._wave[0]:
-            yield self._wave[1]
+        """Bytes in live node-shared radial, spline and real Gaunt tables."""
+        return self._shared_bytes
 
     def close(self):
         """Release radial tables. Shared tables must be closed collectively."""
-        for table in self._weighted_tables():
-            table.close()
-        self._moment = self._wave = None
         self._close()
 
     def __enter__(self):
@@ -236,86 +248,82 @@ class TwoCenterIntegrator(_TwoCenterIntegrator):
 
         With an mpi4py intracommunicator, tabulation and close() are collective.
         Use identical bases and options on all participating ranks. Each node
-        builds one copy of the radial values and derivatives. Lookups stay local.
+        builds one copy of the radial and real Gaunt tables. Lookups stay local.
         Omit comm for private storage. Use a context manager or close all
         shared tables in the same order before finalizing MPI.
         """
-        if comm is not None:
-            def prepare():
-                if op not in ("S", "T", "I", "U") or index(nr) < 3 or not np.isfinite(cutoff) or cutoff <= 0:
-                    raise ValueError("invalid two-center operator or mesh")
-                wave = None if plane_wave is None else (float(plane_wave[0]), index(plane_wave[1]))
-                return op, index(nr), float(cutoff), bool(with_first_moment), wave
+        def prepare():
+            if op not in ("S", "T", "I", "U") or index(nr) < 3 or not np.isfinite(cutoff) or cutoff <= 0:
+                raise ValueError("invalid two-center operator or mesh")
+            wave = None
+            if plane_wave is not None:
+                magnitude, order = plane_wave
+                wave = float(magnitude), index(order)
+            return op, index(nr), float(cutoff), bool(with_first_moment), wave
 
-            def fingerprint(settings):
-                left = _radial_signature(bra)
-                return settings, left, left if ket is bra else _radial_signature(ket)
+        def fingerprint(settings):
+            left = _radial_signature(bra)
+            return settings, left, left if ket is bra else _radial_signature(ket)
 
-            _, nr, cutoff, with_first_moment, plane_wave = shared_inputs(comm, "two-center", prepare, fingerprint)
-            if comm.size == 1:
-                comm = None
-        self.close()
-        if plane_wave is not None:
-            magnitude, lmax = plane_wave
-            magnitude, lmax = float(magnitude), index(lmax)
-            if op != "S" or not np.isfinite(magnitude) or magnitude < 0 or lmax < 0:
-                raise ValueError("plane waves require overlap, nonnegative magnitude and cutoff")
-            if magnitude == 0.:
-                self._wave = (0.,)
-            else:
-                if lmax+bra.lmax()+ket.lmax() > 19:
-                    raise ValueError("combined angular momentum exceeds the native two-center range")
-                weighted, maps = _weighted.wave_basis(bra, magnitude, lmax)
-                channels = [weighted.orbital_indices(it) for it in range(bra.ntype)]
-                table = TwoCenterIntegrator()
-                table.tabulate(weighted, ket, "S", nr, cutoff, comm=comm)
-                self._wave = (magnitude, table, channels, maps, lmax)
-        if with_first_moment:
-            if op != "S":
-                raise ValueError("first moments require overlap tables")
-            if getattr(bra, "_moment_basis", None) is None:
-                bra._moment_basis = _weighted.moment_basis(bra)
-            weighted, transforms = bra._moment_basis
-            table = TwoCenterIntegrator()
-            table.tabulate(weighted, ket, "S", nr, cutoff, comm=comm)
-            self._moment = table, transforms
-        super().tabulate(bra, ket, op, nr, cutoff, comm)
+        settings = prepare() if comm is None else shared_inputs(comm, "two-center", prepare, fingerprint)
+        op, nr, cutoff, with_first_moment, plane_wave = settings
+        if comm is not None and comm.size == 1:
+            comm = None
+        super().tabulate(bra, ket, op, nr, cutoff, comm, with_first_moment, plane_wave)
 
-    def first_moment_batch(self, bra, ket, displacements):
-        """Return overlap and <bra|r - bra centre|ket> in Bohr.
+    def first_moment_batch(self, bra, ket, displacements, *, bra_center=(0., 0., 0.)):
+        """Return overlap and Cartesian position matrix elements in Bohr.
 
-        As for calculate_batch, displacements are ket minus bra. The moment
-        has shape (nR, nbra, nket, 3). The ket may be a KB projector.
+        Displacements are ket minus bra. The default returns the moment
+        relative to the bra. Supply bra_center in Bohr to include its position
+        times the overlap. The moment has shape (nR, nbra, nket, 3).
+        The ket may be a KB projector.
         """
-        if getattr(self, "_moment", None) is None:
-            raise ValueError("tabulate with with_first_moment=True first")
-        overlap, _ = self.calculate_batch(bra, ket, displacements)
-        return overlap, _weighted.moments(*self._moment, bra, ket, displacements, overlap.shape)
-    
-    def plane_wave_batch(self, bra, ket, displacements, wavevector, *, cal_grad=False):
-        """Return <bra|exp(i kappa.r)|ket> and optionally its ket-centre derivative.
+        return self._first_moment_batch(_labels(bra), _labels(ket), displacements,
+                                        _vector(bra_center, "bra_center"))
 
-        The bra centre is the origin. Use the full Cartesian wavevector in
-        inverse Bohr with the magnitude used in tabulate. Multiplying both
-        results by exp(i kappa.tau_bra) restores the cell origin. The
-        symmetrized momentum is i times the derivative plus kappa/2 times
-        the scalar integral. Output axes match calculate_batch.
+    def plane_wave_batch(self, bra, ket, displacements, wavevector, *, cal_grad=False,
+                         bra_center=(0., 0., 0.)):
+        """Return the plane-wave integral and optionally its ket-centre derivative.
+
+        Supply the full Cartesian wavevector in inverse Bohr with the
+        magnitude used in tabulate. Both results include the phase at
+        bra_center (Cartesian, in Bohr). Output axes match calculate_batch.
         """
-        if getattr(self, "_wave", None) is None:
-            raise ValueError("tabulate with plane_wave=(magnitude, lmax) first")
-        wave = real_array(wavevector, "wavevector")
-        if wave.shape != (3,) or not np.isclose(np.linalg.norm(wave), self._wave[0], atol=0., rtol=1.e-12):
-            raise ValueError("wavevector must have the tabulated magnitude")
-        if self._wave[0] == 0:
-            s, g = self.calculate_batch(bra, ket, displacements, cal_grad=cal_grad)
-            return s.astype(complex), None if g is None else g.astype(complex)
-        bra, ket = np.asarray(bra), np.asarray(ket)
-        dr = real_array(displacements, "displacements")
-        if any(x.ndim != 2 or x.shape[1] != 4 or x.dtype.kind not in "iu" for x in (bra, ket)):
-            raise ValueError("expected integer orbital labels with four columns")
-        if dr.ndim != 2 or dr.shape[1] != 3:
-            raise ValueError("expected (nR, 3) displacements")
-        return _weighted.wave_integrals(*self._wave[1:], bra, ket, dr, wave, cal_grad)
+        return self._plane_wave_batch(_labels(bra), _labels(ket), displacements,
+                                      _vector(wavevector, "wavevector"), _vector(bra_center, "bra_center"),
+                                      cal_grad, False, None)
+
+    def plane_wave_momentum_batch(self, bra, ket, displacements, wavevector, *,
+                                  bra_center=(0., 0., 0.), polarization=None):
+        """Return symmetrized momentum for a plane wave in atomic units.
+
+        The result is i times the ket-centre derivative plus half the
+        wavevector times the scalar integral. The last axis holds x, y, z.
+        Supply polarization to contract this axis without conjugation.
+        Coordinates and phase follow plane_wave_batch.
+        """
+        return self._plane_wave_batch(_labels(bra), _labels(ket), displacements,
+                                      _vector(wavevector, "wavevector"), _vector(bra_center, "bra_center"),
+                                      False, True, _polarization(polarization))[0]
+
+    def plane_wave_bloch_batch(self, bra, ket, translations, kpoints, wavevector, *,
+                               bra_center, ket_center, polarization=None):
+        """Fold one ordered pair into two half-weighted Bloch contributions.
+
+        All coordinates are Cartesian. Centres and lattice translations
+        are in Bohr, kpoints and the full wavevector in inverse Bohr.
+        Supply polarization for symmetrized momentum, omit it for density.
+        Add the two returned blocks at (bra, ket) and (ket, bra) for every
+        ordered pair, including both contributions for diagonal pairs.
+        The leading axis indexes kpoints. The reverse block already includes
+        the transpose and the momentum sign.
+        """
+        return self._plane_wave_bloch_batch(
+            _labels(bra), _labels(ket), real_array(translations, "translations"),
+            real_array(kpoints, "kpoints"), _vector(wavevector, "wavevector"),
+            _vector(bra_center, "bra_center"), _vector(ket_center, "ket_center"),
+            _polarization(polarization))
 
     def calculate_batch(self, bra, ket, displacements, *, cal_grad=False, pairwise=False):
         """Evaluate tabulated integrals for a rank-local batch in native OpenMP.
@@ -328,17 +336,7 @@ class TwoCenterIntegrator(_TwoCenterIntegrator):
         Pass ket_collection.orbital_indices(type) to compute all projectors
         in their native snap order. Empty local selections are supported.
         """
-        def labels(rows):
-            rows = np.asarray(rows)
-            if rows.dtype.kind not in "iu":
-                raise ValueError("orbital labels must be integers")
-            if not np.can_cast(rows.dtype, np.intc, casting="safe") and rows.size:
-                limits = np.iinfo(np.intc)
-                if rows.min() < limits.min or rows.max() > limits.max:
-                    raise ValueError("orbital label outside native integer range")
-            return np.ascontiguousarray(rows, dtype=np.intc)
-
-        return self._calculate_batch(labels(bra), labels(ket), displacements, cal_grad, pairwise)
+        return self._calculate_batch(_labels(bra), _labels(ket), displacements, cal_grad, pairwise)
 
     def calculate(
         self, 

@@ -17,6 +17,9 @@ def test_relative_moments():
     table = TwoCenterIntegrator()
     table.tabulate(a, a, "S", 601, 12., with_first_moment=True)
     s, x = table.first_moment_batch(labels, labels, d)
+    center = np.array([2., -3., .5])
+    _, absolute = table.first_moment_batch(labels, labels, d, bra_center=center)
+    np.testing.assert_allclose(absolute, x + center*s[..., None], atol=2e-14, rtol=0)
     # The product of identical s orbitals is even about their midpoint.
     np.testing.assert_allclose(x, s[..., None]*d[:, None, None, :]/2, atol=1e-8)
     np.testing.assert_array_equal(s, table.calculate_batch(labels, labels, d)[0])
@@ -108,3 +111,50 @@ def test_direct_transform_cache():
         results.append(table.first_moment_batch(labels, labels, np.array([[.4, .5, .6]])))
     for a, b in zip(*results):
         np.testing.assert_array_equal(a, b)
+
+
+@pytest.mark.parametrize("wave", [np.zeros(3), np.array([.31, -.29, .17])])
+def test_momentum_and_bloch_pairs(wave):
+    a = RadialCollection()
+    a.build(2, [str(DATA / "Si_dojo_6au_sz.orb"), str(DATA / "H_gga_6au_60Ry_1s.orb")], "o")
+    a.set_uniform_grid(True, 400, 12., "i", True)
+    labels = np.vstack([a.orbital_indices(i) for i in range(2)])
+    left, right = labels[[3, 1, 2, 3, -1]], labels[::2]
+    center, other = np.array([.3, 1.2, -.2]), np.array([-.8, .2, .4])
+    shifts = np.array([[0., 0., 0.], [3., -.4, -.1], [-.3, 2., .2]])
+    d = other - center + shifts
+    k = np.array([[.15, -.28, .41], [-.23, .38, -.05]])
+    pol = np.array([1. + .3j, -.4j, .2])
+    table = TwoCenterIntegrator()
+    table.tabulate(a, a, "S", 400, 12., plane_wave=(np.linalg.norm(wave), 3))
+
+    value, grad = table.plane_wave_batch(left, right, d, wave, cal_grad=True)
+    phase = np.exp(1j * (center @ wave))
+    absolute = table.plane_wave_batch(left, right, d, wave, bra_center=center, cal_grad=True)
+    for actual, expected in zip(absolute, [value, grad]):
+        np.testing.assert_allclose(actual, phase * expected, atol=2e-13, rtol=0)
+    p = phase * (1j * grad + .5 * wave * value[..., None])
+    for e, ref in [(None, p), (pol, p @ pol)]:
+        actual = table.plane_wave_momentum_batch(left, right, d, wave, bra_center=center, polarization=e)
+        np.testing.assert_allclose(actual, ref, atol=2e-13, rtol=0)
+        f, g = table.plane_wave_bloch_batch(left, right, shifts, k, wave, bra_center=center,
+                                             ket_center=other, polarization=e)
+        matrix = phase * value if e is None else p @ e
+        backward = (1 if e is None else -1) * np.exp(-1j * ((k + wave) @ shifts.T))
+        np.testing.assert_allclose(f, .5 * np.einsum("kr,rij->kij", np.exp(1j * (k @ shifts.T)), matrix),
+                                   atol=2e-13, rtol=0)
+        np.testing.assert_allclose(g, .5 * np.einsum("kr,rij->kji", backward, matrix), atol=2e-13, rtol=0)
+
+    f, g = table.plane_wave_bloch_batch(left, right, shifts[:0], k, wave, bra_center=center, ket_center=other)
+    assert f.shape == (len(k), len(left), len(right)) and not f.any() and not g.any()
+    assert table.plane_wave_momentum_batch(left[:0], right, d, wave).shape == (3, 0, len(right), 3)
+    for bad in ([1., 2.], [1., np.inf, 2.], [1., np.nan * 1j, 3.]):
+        with pytest.raises(ValueError, match="polarization"):
+            table.plane_wave_momentum_batch(left, right, d, wave, polarization=bad)
+    with pytest.raises(ValueError, match="bra_center"):
+        table.plane_wave_batch(left, right, d, wave, bra_center=[1j, 0., 0.])
+    with pytest.raises(ValueError, match="orbital label"):
+        table.plane_wave_momentum_batch([[1, 3, 0, 0]], right, d, wave)
+    table.close()
+    with pytest.raises(ValueError):
+        table.plane_wave_batch(left, right, d, wave)

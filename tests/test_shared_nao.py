@@ -28,7 +28,8 @@ def test_private_fallback():
 
 
 @pytest.mark.parametrize("split", [False, True])
-def test_shared_tables(split):
+@pytest.mark.parametrize("direct", [False, True])
+def test_shared_tables(split, direct):
     MPI = pytest.importorskip("mpi4py.MPI")
     world = MPI.COMM_WORLD
     if world.size < (4 if split else 2):
@@ -38,6 +39,8 @@ def test_shared_tables(split):
     node = comm.Split_type(MPI.COMM_TYPE_SHARED)
     try:
         a = basis()
+        if direct:
+            a.set_uniform_grid(False, 401, 17., "t", False)
         labels = a.orbital_indices(0)
         delta = np.array([[.13, -.24, .65], [.52, .66, .19]]) + comm.rank*.07
         wave = np.array([.1+color*.02, -.27, .3])
@@ -53,7 +56,10 @@ def test_shared_tables(split):
             assert len(set(sizes)) == 1 and (sizes[0] > 0) == (node.size > 1)
             def results(table):
                 return (*table.first_moment_batch(labels, labels, delta),
-                        *table.plane_wave_batch(labels, labels, delta, wave, cal_grad=True))
+                        *table.plane_wave_batch(labels, labels, delta, wave, cal_grad=True),
+                        *table.plane_wave_bloch_batch(labels, labels, delta, delta, wave,
+                                                      bra_center=delta[0], ket_center=delta[1],
+                                                      polarization=[1j, .5, .1]))
             for actual, reference in zip(results(shared), results(local)):
                 np.testing.assert_allclose(actual, reference, atol=2.e-13, rtol=0.)
             for table, group in ((local, None), (shared, comm)):

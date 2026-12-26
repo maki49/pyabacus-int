@@ -54,14 +54,17 @@ class TwoCenterIntegrator
                   const char op,
                   const int nr,
                   const double cutoff,
-                  const Parallel_Common::SharedMemoryContext& sharing = {}
+                  const Parallel_Common::SharedMemoryContext& sharing = {},
+                  std::shared_ptr<const RealGauntTable> angular = {}
     );
 
     size_t shared_bytes() const { return table_.shared_bytes(); }
+    const RealGauntTable& gaunt() const { return angular_ ? *angular_ : RealGauntTable::instance(); }
     void close()
     {
         is_tabulated_ = false;
         table_.cleanup();
+        angular_.reset();
     }
 
     /*!
@@ -137,6 +140,7 @@ class TwoCenterIntegrator
     bool is_tabulated_;
     char op_;
     TwoCenterTable table_;
+    std::shared_ptr<const RealGauntTable> angular_;
 
     /*!
      * @brief Returns the index of (l,m) in the array of spherical harmonics.

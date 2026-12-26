@@ -75,12 +75,51 @@ void RealGauntTable::build(const int lmax)
     }
 }
 
+std::shared_ptr<const RealGauntTable> RealGauntTable::for_pair(
+    int left, int right, const Parallel_Common::SharedMemoryContext& sharing)
+{
+    // The two cutoffs can be very different for a Rayleigh-weighted bra.
+    // Fill independent real rows directly, without replicating a map of complex-harmonic
+    // coefficients on every process. The same canonical Gaunt key fixes the summation order.
+    std::shared_ptr<RealGauntTable> table(new RealGauntTable);
+    table->lmax_ = std::max(left, right);
+    const int n1 = (left + 1) * (left + 1);
+    const int n2 = (right + 1) * (right + 1);
+    const int n3 = (left + right + 1) * (left + right + 1);
+    table->stride2_ = n2;
+    table->stride3_ = n3;
+    table->shared_ = sharing.build_parallel(std::size_t(n1) * n2 * n3, n2, [&](double* data, int rank, int size)
+    {
+        if (!data)
+        {
+            table->real_gaunt_table_.resize({n1, n2, n3});
+            data = table->real_gaunt_table_.data<double>();
+        }
+#pragma omp parallel for schedule(static) if(n1 * n2 > 16)
+        for (int row = rank; row < n1 * n2; row += size)
+        {
+            const int i = row / n2, j = row % n2;
+            const int l1 = static_cast<int>(std::sqrt(i)), l2 = static_cast<int>(std::sqrt(j));
+            const int m1 = i - l1 * (l1 + 1), m2 = j - l2 * (l2 + 1);
+            double* out = data + std::size_t(row) * n3;
+            std::fill_n(out, n3, 0.);
+            for (int l3 = std::abs(l1 - l2); l3 <= l1 + l2; l3 += 2)
+                for (int m3 = -l3; m3 <= l3; ++m3)
+                    out[table->index_map(l3, m3)] = table->real_gaunt_lookup(l1, l2, l3, m1, m2, m3);
+        }
+    });
+    return table;
+}
+
 const double& RealGauntTable::operator()(const int l1, const int l2, const int l3, const int m1, const int m2, const int m3) const
 {
 #ifdef __DEBUG
     assert( is_valid_lm(l1, l2, l3, m1, m2, m3) );
     assert( l1 <= lmax_ && l2 <= lmax_ && l3 <= 2 * lmax_ );
 #endif
+    if (shared_)
+        return shared_->data()[(std::size_t(index_map(l1, m1)) * stride2_ + index_map(l2, m2)) * stride3_
+                               + index_map(l3, m3)];
     return real_gaunt_table_.get_value<double>(index_map(l1, m1), index_map(l2, m2), index_map(l3, m3));
 }
 
@@ -185,9 +224,12 @@ double RealGauntTable::gaunt_lookup(const int l1, const int l2, const int l3, co
     assert( l1 <= 2 * lmax_ && l2 <= 2 * lmax_ && l3 <= 2 * lmax_ );
 #endif
 
-    return ( gaunt_select_l(l1, l2, l3) && gaunt_select_m(m1, m2, m3) )
-            ? gaunt_table_.at( gaunt_key(l1, l2, l3, m1, m2, m3) )
-            : 0.0;
+    if (!gaunt_select_l(l1, l2, l3) || !gaunt_select_m(m1, m2, m3))
+        return 0.;
+    const auto key = gaunt_key(l1, l2, l3, m1, m2, m3);
+    if (gaunt_table_.empty())
+        return gaunt(key[0], key[1], key[2], key[3], key[4], key[5]);
+    return gaunt_table_.at(key);
 }
 
 std::array<int, 6> RealGauntTable::gaunt_key(const int l1, const int l2, const int l3, const int m1, const int m2, const int m3) const

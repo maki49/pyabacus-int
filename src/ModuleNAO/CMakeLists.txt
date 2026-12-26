@@ -2,6 +2,7 @@
 list(
   APPEND
   _naos
+  two_center.cpp
   ${NAO_PATH}/atomic_radials.cpp
   ${NAO_PATH}/beta_radials.cpp
   ${NAO_PATH}/hydrogen_radials.cpp
