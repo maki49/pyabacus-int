@@ -119,16 +119,8 @@ class TwoCenterTable
     /// double factorial
     double dfact(int l) const;
 
-    typedef void(TwoCenterTable::*looped_func)(const NumericalRadial*, const NumericalRadial*, const int l);
-
-    /// loop-execute a function over all pairwise radial functions & l with non-vanishing Gaunt coefficients
-    void two_center_loop(const RadialCollection& bra, 
-                         const RadialCollection& ket, 
-                         looped_func f);
-
-    /// various looped functions during the construction of table
-    void _indexing(const NumericalRadial* it1, const NumericalRadial* it2, const int l);
-    void _tabulate(const NumericalRadial* it1, const NumericalRadial* it2, const int l);
+    void _tabulate(const NumericalRadial* it1, const NumericalRadial* it2, int l,
+                   const ModuleBase::SphericalBesselTransformer& transform);
 };
 
 #endif

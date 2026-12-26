@@ -350,7 +350,8 @@ void NumericalRadial::radtab(const char op,
                              double* const table,
                              const int nr_tab,
                              const double rmax_tab,
-                             const bool deriv) const
+                             const bool deriv,
+                             const ModuleBase::SphericalBesselTransformer* direct_sbt) const
 {
 #ifdef __DEBUG
     assert(op == 'S' || op == 'I' || op == 'T' || op == 'U');
@@ -393,7 +394,8 @@ void NumericalRadial::radtab(const char op,
     }
     else
     {
-        sbt_.direct(l, nk_, kgrid_, fk, nr_tab, rgrid_tab, table, pk_ + ket.pk_ + op_pk);
+        const auto& transform = direct_sbt ? *direct_sbt : sbt_;
+        transform.direct(l, nk_, kgrid_, fk, nr_tab, rgrid_tab, table, pk_ + ket.pk_ + op_pk);
     }
 
     delete[] fk;

@@ -38,10 +38,14 @@ def weighted_bra(basis, orders, weight):
                      [(target, np.pad(values, (0, pad))) for target, *_, values in shells]))
     weighted = type(basis)()
     weighted._build_projector_radials(data)
-    weighted.set_transformer(SphericalBesselTransformer())
-    weighted.set_uniform_grid(True, len(r), r[-1], "i", reference.is_fft_compliant)
-    if not reference.is_fft_compliant:
-        weighted.set_grid(False, reference.nk, reference.kgrid, "t")
+    transformer = SphericalBesselTransformer(cache_enabled=True)
+    weighted.set_transformer(transformer)
+    try:
+        weighted.set_uniform_grid(True, len(r), r[-1], "i", reference.is_fft_compliant)
+        if not reference.is_fft_compliant:
+            weighted.set_grid(False, reference.nk, reference.kgrid, "t")
+    finally:
+        transformer.clear()
     return weighted, maps
 
 

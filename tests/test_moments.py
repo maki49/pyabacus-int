@@ -85,3 +85,26 @@ def test_wavevector_derivative_is_relative_position():
     for axis, wave in enumerate(np.eye(3)*h):
         value, _ = table.plane_wave_batch(labels, labels, d, wave)
         np.testing.assert_allclose(value.imag/h, x[..., axis], atol=2e-9, rtol=0)
+
+
+def test_direct_transform_cache():
+    from pyabacus.ModuleBase import SphericalBesselTransformer
+
+    results = []
+    for cached in (False, True):
+        transform = SphericalBesselTransformer(cache_enabled=cached)
+        a = RadialCollection()
+        a.build(1, [str(DATA / "Si_dojo_6au_sz.orb")], "o")
+        a.set_transformer(transform)
+        a.set_uniform_grid(True, 401, 12., "i", False)
+        a.set_uniform_grid(False, 501, 17., "t", False)
+        assert (transform.heap_usage() > 0) == cached
+        transform.clear()
+        assert transform.heap_usage() == 0
+        table = TwoCenterIntegrator()
+        table.tabulate(a, a, "S", 401, 12., with_first_moment=True)
+        assert transform.heap_usage() == 0
+        labels = a.orbital_indices(0)
+        results.append(table.first_moment_batch(labels, labels, np.array([[.4, .5, .6]])))
+    for a, b in zip(*results):
+        np.testing.assert_array_equal(a, b)

@@ -243,7 +243,8 @@ public:
                 double* const table,        //!< [out] on finish, contain the computed table
                 const int nr_tab,           //!< [in] size of table grid
                 const double rmax_tab,      //!< [in] cutoff radius of table grid
-                const bool deriv = false    //!< [in] if true, calculates the derivative of the table
+                const bool deriv = false,   //!< [in] if true, calculates the derivative of the table
+                const ModuleBase::SphericalBesselTransformer* direct_sbt = nullptr
     ) const;
 
     /**

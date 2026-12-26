@@ -129,5 +129,7 @@ class Integral(_Integral):
         return super().Gauss_Legendre_grid_and_weight(*args, **kwargs)
 
 class SphericalBesselTransformer(_SphericalBesselTransformer):
-    def __init__(self) -> None: 
-        super().__init__()
+    """Optionally reuse the last spherical Bessel grid until clear() is called."""
+
+    def __init__(self, cache_enabled: bool = False) -> None:
+        super().__init__(cache_enabled)

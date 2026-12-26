@@ -101,7 +101,11 @@ void bind_base_math(py::module& m)
                 check_1d_array(w, "w");
                 ModuleBase::Integral::Gauss_Legendre_grid_and_weight(xmin, xmax, n, get_array_ptr(x), get_array_ptr(w));
             });
-    py::class_<ModuleBase::SphericalBesselTransformer>(m, "SphericalBesselTransformer").def(py::init<>());
+    using Transformer = ModuleBase::SphericalBesselTransformer;
+    py::class_<Transformer>(m, "SphericalBesselTransformer")
+        .def(py::init<bool>(), py::arg("cache_enabled") = false)
+        .def("clear", &Transformer::clear)
+        .def("heap_usage", &Transformer::heap_usage);
 }
 
 void bind_angular(py::module_& m);

@@ -10,6 +10,20 @@
 #include <limits>
 #include <numeric>
 
+namespace
+{
+template <class F>
+void two_center_loop(const RadialCollection& bra, const RadialCollection& ket, F f)
+{
+    for (int l = 0; l <= bra.lmax() + ket.lmax(); ++l)
+        for (int l1 = 0; l1 <= bra.lmax(); ++l1)
+            for (const NumericalRadial** it1 = bra.cbegin(l1); it1 != bra.cend(l1); ++it1)
+                for (int l2 = std::abs(l1 - l); l2 <= std::min(ket.lmax(), l + l1); l2 += 2)
+                    for (const NumericalRadial** it2 = ket.cbegin(l2); it2 != ket.cend(l2); ++it2)
+                        f(*it1, *it2, l);
+}
+}
+
 void TwoCenterTable::build(const RadialCollection& bra,
                            const RadialCollection& ket,
                            const char op,
@@ -47,11 +61,14 @@ void TwoCenterTable::build(const RadialCollection& bra,
     std::fill(index_map_.data<int>(), index_map_.data<int>() + index_map_.NumElements(), -1);
 
     ntab_ = 0;
-    two_center_loop(bra, ket, &TwoCenterTable::_indexing);
+    two_center_loop(bra, ket, [this](auto a, auto b, int l) { table_index(a, b, l) = ntab_++; });
 
     table_.resize({ntab_, nr_});
     dtable_.resize({ntab_, nr_});
-    two_center_loop(bra, ket, &TwoCenterTable::_tabulate);
+
+    // Equal orders are consecutive. Reuse one j_l grid only for this build.
+    ModuleBase::SphericalBesselTransformer transform(true);
+    two_center_loop(bra, ket, [&](auto a, auto b, int l) { _tabulate(a, b, l, transform); });
 }
 
 const double* TwoCenterTable::table(const int itype1,
@@ -149,26 +166,12 @@ double TwoCenterTable::dfact(int l) const
     return result;
 }
 
-void TwoCenterTable::two_center_loop(const RadialCollection& bra, const RadialCollection& ket, looped_func f)
-{
-    for (int l = 0; l <= bra.lmax() + ket.lmax(); ++l)
-        for (int l1 = 0; l1 <= bra.lmax(); ++l1)
-            for (const NumericalRadial** it1 = bra.cbegin(l1); it1 != bra.cend(l1); ++it1)
-                for (int l2 = std::abs(l1 - l); l2 <= std::min(ket.lmax(), l + l1); l2 += 2)
-                    for (const NumericalRadial** it2 = ket.cbegin(l2); it2 != ket.cend(l2); ++it2)
-                        (this->*f)(*it1, *it2, l);
-}
-
-void TwoCenterTable::_indexing(const NumericalRadial* it1, const NumericalRadial* it2, const int l)
-{
-    table_index(it1, it2, l) = ntab_++;
-}
-
-void TwoCenterTable::_tabulate(const NumericalRadial* it1, const NumericalRadial* it2, const int l)
+void TwoCenterTable::_tabulate(const NumericalRadial* it1, const NumericalRadial* it2, const int l,
+                               const ModuleBase::SphericalBesselTransformer& transform)
 {
     int itab = table_index(it1, it2, l);
     double* tab = table_.inner_most_ptr<double>(itab);
-    it1->radtab(op_, *it2, l, tab, nr_, rmax_, false);
+    it1->radtab(op_, *it2, l, tab, nr_, rmax_, false, &transform);
 
     // NOTE:
     // A radial table stores S(R)/R^l or T(R)/R^l instead of bare S/T.

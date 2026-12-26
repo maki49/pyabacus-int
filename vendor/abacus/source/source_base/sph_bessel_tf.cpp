@@ -303,10 +303,9 @@ void SphericalBesselTransformer::Impl::direct(
     assert(std::is_sorted(grid_in, grid_in + ngrid_in, std::less_equal<double>()));
     assert(std::is_sorted(grid_out, grid_out + ngrid_out, std::less_equal<double>()));
 
-    std::vector<double> buffer(3 * ngrid_in);
+    std::vector<double> buffer(2 * ngrid_in);
     double* rab = buffer.data();
     double* tmp = rab + ngrid_in; // integrand without the jl part
-    double* integrand = tmp + ngrid_in; // integrand
 
     std::adjacent_difference(grid_in, grid_in + ngrid_in, rab);
 
@@ -318,11 +317,16 @@ void SphericalBesselTransformer::Impl::direct(
     // (will be cleared at the end of this function if cache is disabled)
     _tabulate(l, ngrid_in, grid_in, ngrid_out, grid_out);
 
-    for (int j = 0; j < ngrid_out; ++j)
+#pragma omp parallel if(static_cast<size_t>(ngrid_in) * ngrid_out > 65536)
     {
-        double* jl = &jl_[j * grid_in_.size()];
-        std::transform(tmp, tmp + ngrid_in, jl, integrand, std::multiplies<double>());
-        out[j] = ModuleBase::Integral::simpson(ngrid_in, integrand, &rab[1]);
+        std::vector<double> work(ngrid_in);
+#pragma omp for schedule(static)
+        for (int j = 0; j < ngrid_out; ++j)
+        {
+            const double* jl = &jl_[j * grid_in_.size()];
+            std::transform(tmp, tmp + ngrid_in, jl, work.data(), std::multiplies<double>());
+            out[j] = ModuleBase::Integral::simpson(ngrid_in, work.data(), &rab[1]);
+        }
     }
 
     const double pref = std::sqrt(2.0 / std::acos(-1.0));
@@ -382,9 +386,10 @@ void SphericalBesselTransformer::Impl::_tabulate(
     grid_out_ = std::vector<double>(grid_out, grid_out + ngrid_out);
     jl_.resize(grid_in_.size() * grid_out_.size());
 
+#pragma omp parallel for schedule(guided, 8) if(static_cast<size_t>(ngrid_in) * ngrid_out > 65536)
     for (int j = 0; j < ngrid_out; ++j)
     {
-        ModuleBase::Sphbes::sphbesj(ngrid_in, grid_in, grid_out[j], l, &jl_[j * ngrid_in]);
+        ModuleBase::Sphbes::sphbesj(ngrid_in, grid_in, grid_out[j], l, &jl_[static_cast<size_t>(j) * ngrid_in]);
     }
 }
 
