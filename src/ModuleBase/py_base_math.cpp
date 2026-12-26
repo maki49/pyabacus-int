@@ -104,9 +104,12 @@ void bind_base_math(py::module& m)
     py::class_<ModuleBase::SphericalBesselTransformer>(m, "SphericalBesselTransformer").def(py::init<>());
 }
 
+void bind_angular(py::module_& m);
+
 PYBIND11_MODULE(_base_pack, m)
 {
     m.doc() = "Submodule for pyabacus: ModuleBase";
 
     bind_base_math(m);
+    bind_angular(m);
 }

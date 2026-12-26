@@ -2,6 +2,8 @@
 #include "source_base/vector3.h"
 #include "source_basis/module_ao/orb_nonlocal.h"
 #include "source_basis/module_nao/radial_collection.h"
+#include "source_basis/module_nao/real_gaunt_table.h"
+#include <algorithm>
 #include "source_basis/module_nao/two_center_integrator.h"
 
 #include <pybind11/numpy.h>
@@ -630,4 +632,21 @@ PYBIND11_MODULE(_nao_pack, m)
     m.doc() = "Module for Numerical Atomic Orbitals (NAO) in ABACUS";
 
     bind_m_nao(m);
+    m.def("real_gaunt", [](int l1, int l2, int l3) {
+        if (std::min({l1,l2,l3}) < 0 || std::max({l1,l2,l3}) > 19)
+            throw py::value_error("expected angular momenta in [0, 19]");
+        py::array_t<double> result({2*l1+1, 2*l2+1, 2*l3+1});
+        auto out = result.mutable_unchecked<3>();
+        auto &table = RealGauntTable::instance();
+        // Return owned memory: tabulating a higher shell resizes the singleton.
+        const bool allowed = (l1+l2+l3)%2 == 0 && std::abs(l1-l2) <= l3 && l3 <= l1+l2;
+        if (allowed)
+            table.build(std::max(l1,l2));
+        auto mag = [](int i) { return i%2 ? (i+1)/2 : -i/2; };
+        for (int i = 0; i <= 2*l1; ++i)
+            for (int j = 0; j <= 2*l2; ++j)
+                for (int k = 0; k <= 2*l3; ++k)
+                    out(i,j,k) = allowed ? table(l1,l2,l3,mag(i),mag(j),mag(k)) : 0.;
+        return result;
+    }, "l1"_a, "l2"_a, "l3"_a, "Integral of three real harmonics in ABACUS magnetic order.");
 }
