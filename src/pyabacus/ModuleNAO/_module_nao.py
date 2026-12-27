@@ -325,7 +325,7 @@ class TwoCenterIntegrator(_TwoCenterIntegrator):
             _vector(bra_center, "bra_center"), _vector(ket_center, "ket_center"),
             _polarization(polarization))
 
-    def calculate_batch(self, bra, ket, displacements, *, cal_grad=False, pairwise=False):
+    def calculate_batch(self, bra, ket, displacements, *, cal_grad=False, pairwise=False, cal_hess=False):
         """Evaluate tabulated integrals for a rank-local batch in native OpenMP.
 
         bra and ket hold integer (type, l, zeta, m) rows. Displacements are
@@ -333,10 +333,12 @@ class TwoCenterIntegrator(_TwoCenterIntegrator):
         have shape (nR, nbra, nket). With pairwise=True, row i in each input
         describes one integral and values have shape (nR,). The second return
         value is None or the Cartesian gradients with a trailing axis of 3.
+        With cal_hess=True return (values, gradients, Hessians), with trailing
+        Cartesian axes (3,) and (3, 3) for derivatives of R_ket - R_bra.
         Pass ket_collection.orbital_indices(type) to compute all projectors
         in their native snap order. Empty local selections are supported.
         """
-        return self._calculate_batch(_labels(bra), _labels(ket), displacements, cal_grad, pairwise)
+        return self._calculate_batch(_labels(bra), _labels(ket), displacements, cal_grad, pairwise, cal_hess)
 
     def calculate(
         self, 

@@ -1,4 +1,5 @@
 #include "two_center.h"
+#include "../utils/solid_harmonics.h"
 
 #include "source_base/constants.h"
 #include "source_base/math_sphbes.h"
@@ -250,9 +251,44 @@ void validate_product(const TwoCenterIntegrator& table, const PairBatch& batch)
 }
 
 inline void integral(const TwoCenterIntegrator& table, const int* a, const int* b,
-                     const Point& r, double* value, double* derivative)
+                     const Point& r, double* value, double* derivative, double* hessian = nullptr)
 {
-    table.calculate(a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3], r, value, derivative);
+    if (!hessian)
+    {
+        table.calculate(a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3], r, value, derivative);
+        return;
+    }
+    // Reuse the very same radial spline. The upstream Hessian hard-codes
+    // angular channels and uses a directional limit at coincident centres.
+    solid::Derivatives sum;
+    const double radius = r.norm();
+    if (radius <= table.radial_table().rmax())
+    {
+        const Vec3 xyz{r.x, r.y, r.z};
+        std::vector<solid::Derivatives> y;
+        solid::harmonics(a[1]+b[1], xyz, y);
+        for (int l = std::abs(a[1]-b[1]); l <= a[1]+b[1]; l += 2)
+        {
+            double f, df, ddf;
+            table.radial_table().lookup(a[0], a[1], a[2], b[0], b[1], b[2], l, radius, &f, &df, &ddf);
+            const double sign = (a[1]-b[1]-l)%4 == 0 ? 1. : -1.;
+            solid::Derivatives angular;
+            for (int m = -l; m <= l; ++m)
+            {
+                const double g = table.gaunt()(a[1], b[1], l, a[3], b[3], m);
+                if (g != 0.)
+                    angular = angular+(sign*g)*y[solid::index(l, m)];
+            }
+            sum = sum+solid::radial(xyz, radius, f, df, ddf)*angular;
+        }
+    }
+    *value = sum.value;
+    if (derivative)
+        std::copy(sum.grad.begin(), sum.grad.end(), derivative);
+    int p = 0;
+    for (int i = 0; i < 3; ++i)
+        for (int j = i; j < 3; ++j)
+            hessian[3*i+j] = hessian[3*j+i] = sum.hess[p++];
 }
 
 inline Point position(const double* xyz)
@@ -261,7 +297,8 @@ inline Point position(const double* xyz)
 }
 } // namespace
 
-void TwoCenterTables::calculate(const PairBatch& batch, bool pairwise, double* values, double* gradients) const
+void TwoCenterTables::calculate(const PairBatch& batch, bool pairwise, double* values, double* gradients,
+                                double* hessians) const
 {
     const std::size_t nr = batch.nr, na = batch.na, nb = batch.nb;
     if (pairwise)
@@ -273,7 +310,7 @@ void TwoCenterTables::calculate(const PairBatch& batch, bool pairwise, double* v
 #pragma omp parallel for schedule(static) if(nr > 1)
         for (std::size_t i = 0; i < nr; ++i)
             integral(bare, batch.bra + 4 * i, batch.ket + 4 * i, position(batch.xyz + 3 * i),
-                     values + i, gradients ? gradients + 3 * i : nullptr);
+                     values + i, gradients ? gradients + 3 * i : nullptr, hessians ? hessians + 9 * i : nullptr);
     }
     else if (nr && na && nb)
     {
@@ -285,7 +322,7 @@ void TwoCenterTables::calculate(const PairBatch& batch, bool pairwise, double* v
                 {
                     const std::size_t i = (ir * na + a) * nb + b;
                     integral(bare, batch.bra + 4 * a, batch.ket + 4 * b, position(batch.xyz + 3 * ir),
-                             values + i, gradients ? gradients + 3 * i : nullptr);
+                             values + i, gradients ? gradients + 3 * i : nullptr, hessians ? hessians + 9 * i : nullptr);
                 }
     }
 }

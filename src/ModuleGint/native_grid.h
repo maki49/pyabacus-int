@@ -75,6 +75,7 @@ class NativeGrid
     void rho(const double *values, double *density, bool symmetric) const;
     void densities(const double *values, int nspin, bool symmetric, double *density, double *kinetic) const;
     void dvlocal(const double *potential, double *values);
+    void local_derivatives(const double *potential, double *gradient, double *ket, double *mixed);
     void fvl(const double *potential, const double *values, int nspin, double *forces) const;
     int nat() const { return cell_.nat; }
     void gamma_vl(const double *potential, double *values);

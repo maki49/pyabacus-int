@@ -59,6 +59,7 @@ class TwoCenterIntegrator
     );
 
     size_t shared_bytes() const { return table_.shared_bytes(); }
+    const TwoCenterTable& radial_table() const { return table_; }
     const RealGauntTable& gaunt() const { return angular_ ? *angular_ : RealGauntTable::instance(); }
     void close()
     {

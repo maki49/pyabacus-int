@@ -259,13 +259,25 @@ py::object cal_gint_density(NativeGrid &grid, const RealArray &values, bool symm
     return field == DensityField::rho ? rho : tau;
 }
 
-py::array_t<double> cal_gint_dvlocal(NativeGrid &grid, const RealArray &field)
+py::array_t<double> cal_gint_dvlocal(NativeGrid &grid, const RealArray &field, bool hermite)
 {
     check_field(grid, field, 0);
     const std::vector<py::ssize_t> shape = {3, static_cast<py::ssize_t>(grid.size())};
     py::array_t<double> values(shape);
-    grid.dvlocal(field.data(), values.mutable_data());
+    if (hermite)
+        grid.local_derivatives(field.data(), values.mutable_data(), nullptr, nullptr);
+    else
+        grid.dvlocal(field.data(), values.mutable_data());
     return values;
+}
+
+py::tuple cal_gint_ddvlocal(NativeGrid &grid, const RealArray &field)
+{
+    check_field(grid, field, 0);
+    const auto n = static_cast<py::ssize_t>(grid.size());
+    py::array_t<double> ket(std::vector<py::ssize_t>{6, n}), mixed(std::vector<py::ssize_t>{3, 3, n});
+    grid.local_derivatives(field.data(), nullptr, ket.mutable_data(), mixed.mutable_data());
+    return py::make_tuple(ket, mixed);
 }
 
 py::array_t<double> cal_gint_fvl(NativeGrid &grid, const RealArray &field, const RealArray &values)
@@ -374,6 +386,7 @@ PYBIND11_MODULE(_gint_pack, m)
         .def("cal_gint_rho", &cal_gint_density<DensityField::rho>)
         .def("cal_gint_tau", &cal_gint_density<DensityField::tau>)
         .def("cal_gint_rho_tau", &cal_gint_density<DensityField::rho_tau>)
-        .def("cal_gint_dvlocal", &cal_gint_dvlocal)
+        .def("cal_gint_dvlocal", &cal_gint_dvlocal, py::arg("field"), py::arg("hermite") = false)
+        .def("cal_gint_ddvlocal", &cal_gint_ddvlocal)
         .def("cal_gint_fvl", &cal_gint_fvl);
 }

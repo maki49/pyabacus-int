@@ -34,7 +34,8 @@ class TwoCenterTables
     void close();
     std::size_t shared_bytes() const;
 
-    void calculate(const PairBatch& batch, bool pairwise, double* values, double* gradients) const;
+    void calculate(const PairBatch& batch, bool pairwise, double* values, double* gradients,
+                   double* hessians = nullptr) const;
     void moments(const PairBatch& batch, const Vec3& center, double* overlap, double* moment) const;
     void plane_wave(const PairBatch& batch, const Vec3& wave, const Vec3& center, bool momentum,
                     const Polarization* pol, Complex* values, Complex* gradients) const;

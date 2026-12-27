@@ -223,14 +223,26 @@ class GridIntegrator:
         """Return (rho, ABACUS kinetic density) from the same packed DM buffers."""
         return self._native.cal_gint_rho_tau(real_array(values, "density matrix"), symmetric, False)
 
-    def cal_gint_dvlocal(self, potential):
+    def cal_gint_dvlocal(self, potential, *, hermite=False):
         """Return <i,0|V|grad j,R> for x, y, z as a (3, packed_size) array.
 
         Each row follows block_layout, including both orientations. The gradient
         acts on the ket's spatial coordinate. A derivative with respect to that
-        ket centre carries a minus sign. This native kernel runs on the CPU.
+        ket centre carries a minus sign. With hermite=True differentiate
+        the scalar AO interpolant used by cal_gint_vl. By default use the
+        original ABACUS gradient kernel. Both run on the CPU.
         """
-        return self._native.cal_gint_dvlocal(real_array(potential, "potential"))
+        return self._native.cal_gint_dvlocal(real_array(potential, "potential"), hermite)
+
+    def cal_gint_ddvlocal(self, potential):
+        """Return packed ket Hessians and products of spatial AO gradients.
+
+        The first array holds <i|V|d_ab j> in xx,xy,xz,yy,yz,zz order.
+        The second holds <d_a i|V|d_b j> with shape (3, 3, packed_size).
+        Both use the same radial Hermite interpolation as cal_gint_vl
+        and cal_gint_dvlocal(hermite=True). This kernel runs on the CPU.
+        """
+        return self._native.cal_gint_ddvlocal(real_array(potential, "potential"))
 
     def cal_gint_fvl(self, potential, packed_dm):
         """Return the local-potential AO force contribution, shape (natoms, 3).
