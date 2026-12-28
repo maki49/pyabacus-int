@@ -23,6 +23,10 @@ namespace pyabacus
 {
 bool gint_cuda_available();
 
+// Fill supported entries in zeroed output planes, which can be strided across images.
+void image_derivatives(const ModuleGint::GintAtom &centre, const std::vector<ModuleGint::Vec3d> &coords,
+                       int width, std::array<double *, 3> grad, std::array<double *, 6> hess);
+
 struct GridBlock
 {
     int i;

@@ -50,7 +50,6 @@ struct LocalTile
     PhiOperator op;
     std::vector<ModuleGint::Vec3d> coords;
     std::vector<int> points;
-    std::vector<Derivatives> angular;
     std::vector<double> phi, weighted;
     std::array<std::vector<double>, 3> grad;
     std::array<std::vector<double>, 6> hess;
@@ -72,33 +71,15 @@ struct LocalTile
         for (const auto *centre : grid->get_atoms())
         {
             grid->set_atom_relative_coords(centre, coords);
-            const auto *atom = centre->get_atom();
-            for (std::size_t p = 0; p < coords.size(); ++p)
-            {
-                const auto &v = coords[p];
-                const double r = v.norm();
-                if (r > centre->get_rcut())
-                    continue;
-                const std::array<double, 3> x{v.x, v.y, v.z};
-                solid::harmonics(atom->nwl, x, angular);
-                Derivatives radial;
-                for (int j = 0; j < atom->nw; ++j)
-                {
-                    if (atom->iw2_new[j])
-                    {
-                        const int l = atom->iw2l[j];
-                        radial = radial_ao(centre->get_orb()->PhiLN(l, atom->iw2n[j]), l, x, r);
-                    }
-                    const auto d = radial*angular[atom->iw2_ylm[j]];
-                    const std::size_t k = p*width+first+j;
-                    for (int i = 0; i < 3; ++i)
-                        grad[i][k] = d.grad[i];
-                    if (second)
-                        for (int i = 0; i < 6; ++i)
-                            hess[i][k] = d.hess[i];
-                }
-            }
-            first += atom->nw;
+            std::array<double *, 3> g;
+            std::array<double *, 6> h{};
+            for (int i = 0; i < 3; ++i)
+                g[i] = grad[i].data()+first;
+            if (second)
+                for (int i = 0; i < 6; ++i)
+                    h[i] = hess[i].data()+first;
+            image_derivatives(*centre, coords, width, g, h);
+            first += centre->get_nw();
         }
     }
 
@@ -115,6 +96,39 @@ struct LocalTile
     }
 };
 } // namespace
+
+void image_derivatives(const ModuleGint::GintAtom &centre, const std::vector<ModuleGint::Vec3d> &coords,
+                       int width, std::array<double *, 3> grad, std::array<double *, 6> hess)
+{
+    std::vector<Derivatives> angular;
+    const bool second = hess[0] != nullptr;
+    const auto *atom = centre.get_atom();
+    for (std::size_t p = 0; p < coords.size(); ++p)
+    {
+        const auto &v = coords[p];
+        const double r = v.norm();
+        if (r > centre.get_rcut())
+            continue;
+        const std::array<double, 3> x{v.x, v.y, v.z};
+        solid::harmonics(atom->nwl, x, angular);
+        Derivatives radial;
+        for (int j = 0; j < atom->nw; ++j)
+        {
+            if (atom->iw2_new[j])
+            {
+                const int l = atom->iw2l[j];
+                radial = radial_ao(centre.get_orb()->PhiLN(l, atom->iw2n[j]), l, x, r);
+            }
+            const auto d = radial*angular[atom->iw2_ylm[j]];
+            const std::size_t k = p*width+j;
+            for (int i = 0; i < 3; ++i)
+                grad[i][k] = d.grad[i];
+            if (second)
+                for (int i = 0; i < 6; ++i)
+                    hess[i][k] = d.hess[i];
+        }
+    }
+}
 
 void NativeGrid::local_derivatives(const double *potential, double *gradient, double *ket, double *mixed)
 {

@@ -87,6 +87,14 @@ def test_local_derivatives():
 
     g = grid(pos)
     ket, mixed = g.cal_gint_ddvlocal(field)
+    # Reconstruct one ordered image block independently from the tile API.
+    sampled = np.zeros_like(ket[:, block(g)])
+    for part, images in g.tiles(137, hessians=True):
+        pair = {im.atom: im for im in images if tuple(im.translation) == (0, 0, 0)}
+        if 0 in pair and 1 in pair:
+            w = g.grid_weight * field.ravel()[part]
+            sampled += ((pair[0].values.T*w) @ pair[1].hessians).reshape(6, -1)
+    np.testing.assert_allclose(sampled, ket[:, block(g)], atol=1.e-12)
     full = ket[:, block(g)][np.array([[0, 1, 2], [1, 3, 4], [2, 4, 5]])]
     np.testing.assert_allclose(gradient(pos), spatial(value, 1), atol=5e-9, rtol=0)
     np.testing.assert_allclose(full, spatial(gradient, 1), atol=5e-9, rtol=0)

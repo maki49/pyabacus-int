@@ -317,7 +317,7 @@ py::tuple sampling_images(const py::object &owner)
 py::tuple evaluate(
     const ModuleGint::GintAtom &atom,
     const RealArray &offsets,
-    bool gradients)
+    bool gradients, bool hessians)
 {
     if (offsets.ndim() != 2 || offsets.shape(1) != 3)
     {
@@ -346,7 +346,7 @@ py::tuple evaluate(
     const std::vector<py::ssize_t> shape = {npoints, nw};
     py::array_t<double> values(shape);
     atom.set_phi(coords, nw, values.mutable_data());
-    if (!gradients)
+    if (!gradients && !hessians)
     {
         return py::make_tuple(values, py::none());
     }
@@ -356,6 +356,18 @@ py::tuple evaluate(
     double *x = grad.mutable_data();
     double *y = x + plane;
     double *z = y + plane;
+    if (hessians)
+    {
+        const std::vector<py::ssize_t> shape2 = {6, npoints, nw};
+        py::array_t<double> hess(shape2);
+        std::array<double *, 6> h;
+        std::fill_n(x, 3*plane, 0.);
+        std::fill_n(hess.mutable_data(), 6*plane, 0.);
+        for (int i = 0; i < 6; ++i)
+            h[i] = hess.mutable_data()+i*plane;
+        pyabacus::image_derivatives(atom, coords, nw, {x, y, z}, h);
+        return py::make_tuple(values, grad, hess);
+    }
     // Match production's potential/density values (set_phi) and derivative
     // convention (set_phi_dphi). Their radial interpolation differs slightly.
     atom.set_phi_dphi<double>(coords, nw, nullptr, x, y, z);
@@ -370,7 +382,7 @@ PYBIND11_MODULE(_gint_pack, m)
     m.def("cuda_available", &pyabacus::gint_cuda_available);
     py::class_<ModuleGint::GintAtom>(m, "_OrbitalImage")
         .def_property_readonly("cutoff", &ModuleGint::GintAtom::get_rcut)
-        .def("evaluate", &evaluate);
+        .def("evaluate", &evaluate, py::arg("offsets"), py::arg("gradients"), py::arg("hessians") = false);
     py::class_<NativeGrid>(m, "_NativeGrid")
         .def(py::init(&make_grid))
         .def_property_readonly("size", &NativeGrid::size)
