@@ -26,7 +26,8 @@ class Inverse_Matrix
     /// Invert with a fixed-rank spectral cutoff and differentiate the retained subspace.
     std::array<RI::Tensor<Tdata>, 3> cal_inverse_with_derivatives(
         const std::array<RI::Tensor<Tdata>, 3>& derivatives,
-        const double threshold_condition_number);
+        const double threshold_condition_number,
+        std::array<RI::Tensor<Tdata>, 6>* hessians = nullptr);
 
     void input(const RI::Tensor<Tdata>& m);
     void input(const std::vector<std::vector<RI::Tensor<Tdata>>>& ms);

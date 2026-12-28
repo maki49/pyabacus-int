@@ -13,6 +13,7 @@
 #include "source_basis/module_ao/orb_atomic_lm.h"
 #include "source_basis/module_ao/orb_gaunt_table.h"
 
+#include <array>
 #include <cstddef>
 #include <map>
 #include <memory>
@@ -22,6 +23,23 @@
 class Center2_Orb::Orb11
 {
   public:
+    // Packed symmetric Cartesian derivative in xx,xy,xz,yy,yz,zz order.
+    struct Hessian
+    {
+        std::array<double, 6> values{};
+        Hessian& operator+=(const Hessian& rhs)
+        {
+            for (int i = 0; i < 6; ++i)
+                values[i] += rhs.values[i];
+            return *this;
+        }
+        friend Hessian operator*(double c, Hessian a)
+        {
+            for (double& x : a.values)
+                x *= c;
+            return a;
+        }
+    };
     Orb11(const Numerical_Orbital_Lm& nA_in,
           const Numerical_Orbital_Lm& nB_in,
           const ModuleBase::Sph_Bessel_Recursive::D2* psb,
@@ -53,6 +71,9 @@ class Center2_Orb::Orb11
     std::vector<double> cal_overlap(const ModuleBase::Vector3<double> &RA, const ModuleBase::Vector3<double> &RB) const;
     std::vector<ModuleBase::Vector3<double>> cal_grad_overlap(
         const ModuleBase::Vector3<double> &RA, const ModuleBase::Vector3<double> &RB) const;
+
+    std::vector<Orb11::Hessian> cal_hess_overlap(
+        const ModuleBase::Vector3<double>& RA, const ModuleBase::Vector3<double>& RB) const;
 
   private:
     friend class SharedRadialTablesTest;
