@@ -2,6 +2,7 @@ set(lcao_dir "${ABACUS_SOURCE_DIR}/source_lcao")
 set(ri_dir "${lcao_dir}/module_ri")
 add_library(
   riperiodic SHARED
+  ri_hessians.cpp
   ${lcao_dir}/center2orb.cpp
   ${lcao_dir}/center2orb_orb11.cpp
   ${lcao_dir}/center2orb_orb21.cpp
@@ -21,6 +22,7 @@ add_library(
   ${ri_dir}/smooth_cut_coulomb.cpp)
 # The RI tables use the CPU two-center backend independently of the Gint device.
 target_link_libraries(riperiodic PUBLIC naopack LibRI::LibRI)
+target_include_directories(riperiodic PRIVATE ../utils)
 if(TARGET OpenMP::OpenMP_CXX)
   target_link_libraries(riperiodic PRIVATE OpenMP::OpenMP_CXX)
 endif()

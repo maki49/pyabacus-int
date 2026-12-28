@@ -1,4 +1,5 @@
 #include "../utils/integral_cell.h"
+#include "ri_hessians.h"
 
 #include "../utils/table_sharing.h"
 #include "source_base/sph_bessel_recursive.h"
@@ -111,21 +112,22 @@ py::dict views(const TensorBlocks &blocks, const std::vector<CellImage> &images)
     return result;
 }
 
-py::tuple gradients(const GradientBlocks &blocks, const std::vector<CellImage> &images)
+template <size_t N>
+py::tuple components(const Blocks<std::array<Tensor, N>> &blocks, const std::vector<CellImage> &images)
 {
-    std::array<py::dict, 3> result;
-    for (const GradientBlocks::value_type &atom : blocks)
+    std::array<py::dict, N> result;
+    for (const auto &atom : blocks)
     {
-        for (const GradientBlocks::mapped_type::value_type &site : atom.second)
+        for (const auto &site : atom.second)
         {
             const py::tuple key = block_key(atom.first, site.first, images);
-            for (int axis = 0; axis < 3; ++axis)
+            for (size_t axis = 0; axis < N; ++axis)
             {
                 result[axis][key] = tensor_view(site.second[axis]);
             }
         }
     }
-    return py::make_tuple(result[0], result[1], result[2]);
+    return py::tuple(py::cast(result));
 }
 
 // LRI_CV memoizes tensors by relative displacement during one fit. NumPy views
@@ -242,7 +244,7 @@ class RIIntegrator
     }
 
     py::tuple compute(const std::vector<Point> &positions, const std::vector<Point> &fractional,
-                      bool derivatives, int rank, int size)
+                      bool derivatives, int rank, int size, bool hessians)
     {
         if (!cv_)
         {
@@ -268,8 +270,15 @@ class RIIntegrator
         const std::map<std::string, bool> flags = {{"cal_dC", derivatives}, {"writable_Cws", true},
             {"writable_dCws", true}, {"writable_Vws", false}, {"writable_dVws", false}};
         const std::pair<TensorBlocks, GradientBlocks> cs = cv_->cal_Cs_dCs(cell_, local_centers, c_sites, flags);
-        return py::make_tuple(
-            views(cs.first, images), views(vs, images), gradients(cs.second, images), gradients(dvs, images));
+        auto result = py::make_tuple(views(cs.first, images), views(vs, images),
+                                     components(cs.second, images), components(dvs, images));
+        if (!hessians)
+            return result;
+        RIHessians second(*cv_);
+        const auto ddc = second.compute(cell_, cs.first, true);
+        const auto ddv = second.compute(cell_, vs, false);
+        return py::make_tuple(result[0], result[1], result[2], result[3],
+                              components(ddc, images), components(ddv, images));
     }
 
   private:

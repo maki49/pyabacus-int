@@ -6,6 +6,7 @@
 #include "center2orb_orb11.h"
 
 #include "center2orb.h"
+#include "solid_harmonics.h"
 #include "source_base/constants.h"
 #include "source_base/math_integral.h"
 #include "source_base/mathzone_add1.h"
@@ -763,4 +764,74 @@ std::vector<ModuleBase::Vector3<double>> Center2_Orb::Orb11::cal_grad_overlap(
         }
     }
     return this->contract_angular(components);
+}
+
+namespace
+{
+// Exact derivative of the four-point interpolant used by PolyInt for t_l'.
+double interpolant_slope(const double* table, int size, double dr, double r)
+{
+    const int i = static_cast<int>(r / dr);
+    if (i > size - 4)
+        return 0.;
+    const double x = r / dr - i;
+    const double* y = table + i;
+    const double d1 = y[1] - y[0];
+    const double d2 = y[2] - y[1] - d1;
+    const double d3 = y[3] - 2. * y[2] + y[1] - d2;
+    return (d1 + (x - .5) * d2 + (.5 * x * x - x + 1. / 3.) * d3) / dr;
+}
+}
+
+std::vector<Center2_Orb::Orb11::Hessian> Center2_Orb::Orb11::cal_hess_overlap(
+    const ModuleBase::Vector3<double>& RA, const ModuleBase::Vector3<double>& RB) const
+{
+    const auto d = RB - RA;
+    const double r = d.norm();
+    const int a = nA.getL(), b = nB.getL();
+    if (r > nA.getRcut() + nB.getRcut())
+        return std::vector<Hessian>((2 * a + 1) * (2 * b + 1));
+
+    const int size = Center2_Orb::get_rmesh(nA.getRcut(), nB.getRcut(), dr_);
+    const std::array<double, 3> point = {d.x, d.y, d.z};
+    std::vector<pyabacus::solid::Derivatives> angular;
+    pyabacus::solid::harmonics(a + b, point, angular);
+    std::vector<Hessian> components(angular.size());
+    for (int l = std::abs(a - b); l <= a + b; l += 2)
+    {
+        const double* values = radial_values(l, size, false);
+        const double* gradients = radial_values(l, size, true);
+        double f = values[0], df = 0., ddf = 0.;
+        if (r > 1.e-10)
+        {
+            // RI stores t_l and t_l', while the angular polynomial includes r^l.
+            const double power = std::pow(r, l);
+            const double t = ModuleBase::PolyInt::Polynomial_Interpolation(values, size, dr_, r);
+            const double dt = ModuleBase::PolyInt::Polynomial_Interpolation(gradients, size, dr_, r);
+            f = t / power;
+            df = (dt - l * t / r) / power;
+            ddf = (interpolant_slope(gradients, size, dr_, r)
+                   - 2 * l * dt / r + l * (l + 1) * t / (r * r)) / power;
+        }
+        else if (l == 0)
+        {
+            // j_0''(0) = -1/3. Higher l need only the regular value at l=2.
+            std::vector<double> moment(nA.getNk());
+            for (int i = 0; i < nA.getNk(); ++i)
+            {
+                const double k = nA.getKpoint()[i];
+                moment[i] = radial_product(nA, nB, i) * k * k;
+            }
+            ModuleBase::Integral::Simpson_Integral(nA.getNk(), moment.data(), nA.getDk(), ddf);
+            ddf *= -ModuleBase::FOUR_PI / 3.;
+        }
+        const auto radial = pyabacus::solid::radial(point, r, f, df, ddf);
+        const double sign = ((a - b - l) / 2) % 2 ? -1. : 1.;
+        for (int m = 0; m <= 2 * l; ++m)
+        {
+            const int idx = MGT.get_lm_index(l, m);
+            components[idx].values = (sign * radial * angular[idx]).hess;
+        }
+    }
+    return contract_angular(components);
 }

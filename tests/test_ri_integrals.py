@@ -275,3 +275,46 @@ def test_collective_validation_before_sharing():
         RIIntegrator(20*np.eye(3), [0], [ORBITAL], omega=.11 + .01*comm.rank, **settings)
     with pytest.raises(ValueError, match="rank 0"):
         RIIntegrator(20*np.eye(3), [0], [] if comm.rank == 0 else [ORBITAL], **settings)
+
+
+@pytest.mark.parametrize("threshold", [-1., .2])
+def test_pair_hessians(threshold):
+    # Unequal orbital counts and s/p/d auxiliaries exercise both directed
+    # fits. The cutoff in the second case discards part of the metric.
+    positions = np.array([[0., 0., 0.], [2., .3, .2]])
+    origin = (0, 0, 0)
+    with RIIntegrator(20*np.eye(3), [0, 1], [ORBITAL.with_name("Si_dojo_6au_sz.orb"), ORBITAL],
+                      kernel="hse", lcao_ecut=10, lcao_dk=.03, kmesh_times=2, rmesh_times=1,
+                      cs_inv_thr=threshold) as ri:
+        c, v, dc, dv, ddc, ddv = ri.compute(positions, hessians=True)
+        metric = np.block([[v[i, j, origin] for j in range(2)] for i in range(2)])
+        if threshold > 0:
+            e = np.linalg.eigvalsh(metric)
+            assert e.min() < threshold * e.max() < e.max()
+        assert len(ddc) == len(ddv) == 6
+        for h in ddc:
+            assert not h[0, 1, origin].flags.writeable
+            assert not h[0, 0, origin].any()
+        # A rigid pair has zero relative displacement. The independent
+        # cross-centre metric still has a finite, isotropic 1s curvature.
+        assert ddv[0][1, 1, origin].item() < 0.
+        np.testing.assert_allclose(ddv[0][1, 1, origin], ddv[5][1, 1, origin])
+        p = 0
+        for x in range(3):
+            h = 1.e-5
+            step = np.zeros_like(positions)
+            step[1, x] = h
+            plus, minus = ri.compute(positions + step), ri.compute(positions - step)
+            for y in range(x, 3):
+                for k, second in enumerate((ddc, ddv), 2):
+                    for i in range(2):
+                        key = i, 1-i, origin
+                        diff = (plus[k][y][key] - minus[k][y][key]) / (2*h)
+                        np.testing.assert_allclose(second[p][key], (-1)**i * diff, atol=2e-7, rtol=2e-7)
+                p += 1
+        part = ri.compute(positions, derivatives=False, hessians=True, partition=(1, 2))
+        assert part[2] == part[3] == ({}, {}, {})
+        for h, ref in zip((*part[4], *part[5]), (*ddc, *ddv)):
+            assert set(h) == {key for key in ref if key[0] == 1}
+            for key in h:
+                np.testing.assert_allclose(h[key], ref[key], atol=1e-10)

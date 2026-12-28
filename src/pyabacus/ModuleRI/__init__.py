@@ -118,26 +118,32 @@ class RIIntegrator:
         result.flags.writeable = False
         return result
 
-    def compute(self, positions, *, derivatives=True, partition=(0, 1)):
+    def compute(self, positions, *, derivatives=True, partition=(0, 1), hessians=False):
         """Fit C, V and optional dC, dV at new Cartesian positions in bohr.
 
         partition=(rank, size) selects the first atoms owned by this process.
         Output layout and units match generate_ri_integrals. Earlier results
         retain their storage when this integrator is reused or destroyed.
+
+        hessians=True appends d2C and d2V, each a tuple of six dictionaries
+        in xx, xy, xz, yy, yz, zz order, per bohr squared. The derivatives
+        act on the relative displacement. The on-site metric includes
+        single-end curvature for cross-geometry projections.
         """
         sites = cell_positions(positions, self._natoms)
-        return self._fit(sites, derivatives, _partition_indices(partition))
+        return self._fit(sites, derivatives, _partition_indices(partition), hessians)
 
-    def _fit(self, positions, derivatives, partition):
+    def _fit(self, positions, derivatives, partition, hessians=False):
         fractional = np.linalg.solve(self._lattice.T, positions.T).T
-        return self._native.compute(positions, fractional, derivatives, *partition)
+        return self._native.compute(positions, fractional, derivatives, *partition, hessians)
 
 
 def generate_ri_integrals(lattice, positions, species, orbital_files, *, kernel,
                           lcao_ecut, omega=0.11, singularity_correction=None,
                           lcao_dk=0.01, lcao_dr=0.01, lcao_rmax=30.0,
                           kmesh_times=4.0, rmesh_times=None, pca_threshold=1e-4,
-                          cs_inv_thr=-1.0, auxiliary_files=(), derivatives=True, partition=(0, 1)):
+                          cs_inv_thr=-1.0, auxiliary_files=(), derivatives=True, partition=(0, 1),
+                          hessians=False):
     """Compute real Gamma-point C, V, dC, dV on one process with ABACUS two-center RI.
 
     For successive fixed-cell ionic steps, construct one RIIntegrator and call
@@ -155,6 +161,7 @@ def generate_ri_integrals(lattice, positions, species, orbital_files, *, kernel,
     HF with Spencer truncation omits V and dV blocks outside the interaction
     range of the two auxiliary orbitals. With derivatives=False the three
     derivative dictionaries are empty.
+    hessians=True appends the six components of d2C and d2V as in RIIntegrator.compute.
     partition=(rank, size) returns disjoint blocks by first atom index, including empty partitions.
     Arrays are read-only views owning shared native tensor storage.
     HF and short-range HSE both return unit-weight interactions; multiply the
@@ -170,4 +177,4 @@ def generate_ri_integrals(lattice, positions, species, orbital_files, *, kernel,
         rmesh_times=rmesh_times, pca_threshold=pca_threshold, cs_inv_thr=cs_inv_thr,
         auxiliary_files=auxiliary_files,
     )
-    return integrator._fit(sites, derivatives, partition)
+    return integrator._fit(sites, derivatives, partition, hessians)

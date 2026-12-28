@@ -57,19 +57,28 @@ pyabacus::PairBatch batch(const Labels& bra, const Labels& ket, const Positions&
 }
 
 py::tuple calculate_batch(const TwoCenterTables& tables, const Labels& bra, const Labels& ket,
-                          const Positions& xyz, bool cal_grad, bool pairwise)
+                          const Positions& xyz, bool cal_grad, bool pairwise, bool cal_hess)
 {
     const auto input = batch(bra, ket, xyz);
     Shape shape{xyz.shape(0)};
     if (!pairwise)
         shape.insert(shape.end(), {bra.shape(0), ket.shape(0)});
-    py::array_t<double> values(shape), gradients;
-    if (cal_grad)
+    py::array_t<double> values(shape), gradients, hessians;
+    if (cal_grad || cal_hess)
     {
         shape.push_back(3);
         gradients = py::array_t<double>(shape);
     }
-    tables.calculate(input, pairwise, values.mutable_data(), cal_grad ? gradients.mutable_data() : nullptr);
+    if (cal_hess)
+    {
+        shape.push_back(3);
+        hessians = py::array_t<double>(shape);
+    }
+    tables.calculate(input, pairwise, values.mutable_data(),
+                     (cal_grad || cal_hess) ? gradients.mutable_data() : nullptr,
+                     cal_hess ? hessians.mutable_data() : nullptr);
+    if (cal_hess)
+        return py::make_tuple(values, gradients, hessians);
     if (cal_grad)
         return py::make_tuple(values, gradients);
     return py::make_tuple(values, py::none());
@@ -300,7 +309,7 @@ void bind_m_nao(py::module& m)
         .def("_plane_wave_batch", &plane_wave_batch)
         .def("_plane_wave_bloch_batch", &plane_wave_bloch_batch)
         .def("_calculate_batch", &calculate_batch, "bra"_a.noconvert(), "ket"_a.noconvert(),
-             "displacements"_a, "cal_grad"_a, "pairwise"_a)
+             "displacements"_a, "cal_grad"_a, "pairwise"_a, "cal_hess"_a = false)
         .def(
             "calculate",
             [](TwoCenterTables& self,

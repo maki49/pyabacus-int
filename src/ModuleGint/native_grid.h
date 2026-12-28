@@ -23,6 +23,10 @@ namespace pyabacus
 {
 bool gint_cuda_available();
 
+// Fill supported entries in zeroed output planes, which can be strided across images.
+void image_derivatives(const ModuleGint::GintAtom &centre, const std::vector<ModuleGint::Vec3d> &coords,
+                       int width, std::array<double *, 3> grad, std::array<double *, 6> hess);
+
 struct GridBlock
 {
     int i;
@@ -75,6 +79,7 @@ class NativeGrid
     void rho(const double *values, double *density, bool symmetric) const;
     void densities(const double *values, int nspin, bool symmetric, double *density, double *kinetic) const;
     void dvlocal(const double *potential, double *values);
+    void local_derivatives(const double *potential, double *gradient, double *ket, double *mixed);
     void fvl(const double *potential, const double *values, int nspin, double *forces) const;
     int nat() const { return cell_.nat; }
     void gamma_vl(const double *potential, double *values);

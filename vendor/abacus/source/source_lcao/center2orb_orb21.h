@@ -63,6 +63,9 @@ class Center2_Orb::Orb21
     std::vector<ModuleBase::Vector3<double>> cal_grad_overlap(
         const ModuleBase::Vector3<double> &RA, const ModuleBase::Vector3<double> &RB) const;
 
+    std::vector<Orb11::Hessian> cal_hess_overlap(
+        const ModuleBase::Vector3<double>& RA, const ModuleBase::Vector3<double>& RB) const;
+
   private:
     friend class SharedRadialTablesTest;
 

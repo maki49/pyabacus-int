@@ -25,6 +25,7 @@ template<typename Tdata>
 class LRI_CV
 {
 private:
+    friend class RIHessians;
     using TA = int;
     using TC = std::array<int,3>;
     using TAC = std::pair<TA,TC>;

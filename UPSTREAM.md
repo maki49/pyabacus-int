@@ -67,6 +67,15 @@ and origin-overlap tests. HF and HSE coefficients, Coulomb matrices and
 their derivatives matched the previous snapshot for Si–H, water and
 primitive silicon.
 
+## Local integral derivatives
+
+The 2026-12-27 binding extension adds a const radial table accessor to
+the vendored TwoCenterIntegrator. The C++ code under src/ differentiates
+regular solid harmonics and the radial interpolants in the two-centre
+and CPU grid kernels. It uses the native Gaunt coefficients, radial
+tables, grid tiles and packed matrix contractions. These changes keep
+the snapshot revision and original notices intact.
+
 ## Upstream license records
 
 The [root license](https://github.com/deepmodeling/abacus-develop/blob/09b6f95e2959bac057b56d43041ad04c9c43ed04/LICENSE)

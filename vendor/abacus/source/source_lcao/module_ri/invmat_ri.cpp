@@ -145,7 +145,8 @@ void Inverse_Matrix<T>::using_syev(const double& threshold_condition_number)
 template <typename T>
 std::array<RI::Tensor<T>, 3> Inverse_Matrix<T>::cal_inverse_with_derivatives(
     const std::array<RI::Tensor<T>, 3>& derivatives,
-    const double threshold_condition_number)
+    const double threshold_condition_number,
+    std::array<RI::Tensor<T>, 6>* hessians)
 {
     using traits = InverseMatrixTraits<T>;
     using real_type = typename traits::value_type;
@@ -181,28 +182,50 @@ std::array<RI::Tensor<T>, 3> Inverse_Matrix<T>::cal_inverse_with_derivatives(
         }
     }
     A = adjoint * weighted;
-    std::array<RI::Tensor<T>, 3> result;
-    for (std::size_t axis = 0; axis < 3; ++axis)
+    const auto first = [&](size_t i, size_t j) -> real_type {
+        if (retained[i] == retained[j])
+            return -inverse_values[i] * inverse_values[j];
+        return (inverse_values[i] - inverse_values[j]) / (eigenvalues[i] - eigenvalues[j]);
+    };
+    const auto second = [&](size_t i, size_t j, size_t k) -> real_type {
+        if (retained[i] == retained[k])
+        {
+            if (retained[i] == retained[j])
+                return inverse_values[i] * inverse_values[j] * inverse_values[k];
+            // Always divide across the spectral gap, even for repeated eigenvalues.
+            std::swap(i, j);
+        }
+        return (first(i, j) - first(j, k)) / (eigenvalues[i] - eigenvalues[k]);
+    };
+    std::array<RI::Tensor<T>, 3> result, tangent;
+    for (size_t axis = 0; axis < 3; ++axis)
     {
         RI::Tensor<T> response = vectors * derivatives[axis] * adjoint;
-        for (std::size_t i = 0; i < n; ++i)
-        {
-            for (std::size_t j = 0; j < n; ++j)
-            {
-                real_type divided_difference = 0;
-                if (retained[i] && retained[j])
-                {
-                    divided_difference = -inverse_values[i] * inverse_values[j];
-                }
-                else if (retained[i] != retained[j])
-                {
-                    divided_difference = (inverse_values[i] - inverse_values[j])
-                                         / (eigenvalues[i] - eigenvalues[j]);
-                }
-                response(i, j) *= divided_difference;
-            }
-        }
+        if (hessians)
+            tangent[axis] = response.copy();
+        for (size_t i = 0; i < n; ++i)
+            for (size_t j = 0; j < n; ++j)
+                response(i, j) *= first(i, j);
         result[axis] = adjoint * response * vectors;
+    }
+    if (hessians)
+    {
+        size_t p = 0;
+        for (size_t x = 0; x < 3; ++x)
+            for (size_t y = x; y < 3; ++y, ++p)
+            {
+                auto response = vectors * (*hessians)[p] * adjoint;
+                for (size_t i = 0; i < n; ++i)
+                    for (size_t j = 0; j < n; ++j)
+                    {
+                        response(i, j) *= first(i, j);
+                        for (size_t k = 0; k < n; ++k)
+                            response(i, j) += second(i, k, j)
+                                * (tangent[x](i, k) * tangent[y](k, j)
+                                   + tangent[y](i, k) * tangent[x](k, j));
+                    }
+                (*hessians)[p] = adjoint * response * vectors;
+            }
     }
     return result;
 }

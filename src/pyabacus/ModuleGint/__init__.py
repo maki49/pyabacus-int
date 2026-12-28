@@ -11,7 +11,7 @@ from ._gint_pack import _NativeGrid, cuda_available
 from ._local_ionic import LocalIonicPotential
 from ._distributed import DistributedGridIntegrator
 
-__all__ = ["GridIntegrator", "DistributedGridIntegrator", "GridTile", "OrbitalImage", "LocalIonicPotential", "cuda_available"]
+__all__ = ["GridIntegrator", "DistributedGridIntegrator", "GridTile", "OrbitalImage", "OrbitalDerivativeImage", "LocalIonicPotential", "cuda_available"]
 
 
 class OrbitalImage(NamedTuple):
@@ -23,6 +23,18 @@ class OrbitalImage(NamedTuple):
     values: np.ndarray  # (points, orbitals)
     gradients: object  # spatial gradients (3, points, orbitals) in Bohr^-1, or None
     support: np.ndarray  # grid points inside the atom's orbital cutoff
+
+
+class OrbitalDerivativeImage(NamedTuple):
+    """One image with spatial derivatives of the Hermite-interpolated values."""
+
+    atom: int
+    translation: tuple
+    orbitals: slice
+    values: np.ndarray
+    gradients: np.ndarray
+    support: np.ndarray
+    hessians: np.ndarray
 
 
 class GridTile(NamedTuple):
@@ -112,7 +124,7 @@ class GridIntegrator:
             raise ValueError("points must be a vector of flat local grid indices")
         return points.astype(np.intp, copy=False)
 
-    def tiles(self, block_size=256, gradients=False, *, points=None):
+    def tiles(self, block_size=256, gradients=False, *, points=None, hessians=False):
         """Yield image-resolved Gint AO samples, optionally with Cartesian gradients.
 
         Tile slices index the local mesh box flattened in C order. Values
@@ -120,6 +132,9 @@ class GridIntegrator:
         periodic image of the atom, in lattice coordinates. With points given,
         evaluate only those flat local grid indices, in the supplied order.
         Each tile slice then indexes the selection, including repeated indices.
+        hessians=True yields OrbitalDerivativeImage entries with Hermite
+        gradients and Hessians in xx,xy,xz,yy,yz,zz order. The derivative
+        axis precedes the point and orbital axes.
         """
         _check_block_size(block_size)
         selected = self._point_indices(points)
@@ -139,9 +154,13 @@ class GridIntegrator:
                 support = np.einsum("ij,ij->i", delta, delta) <= image.cutoff ** 2
                 if not np.any(support):
                     continue
-                values, grad = image.evaluate(delta, gradients)
                 indices_ao = slice(self._offsets[atom], self._offsets[atom + 1])
-                images.append(OrbitalImage(atom, translation, indices_ao, values, grad, support))
+                if hessians:
+                    values, grad, hess = image.evaluate(delta, True, True)
+                    images.append(OrbitalDerivativeImage(atom, translation, indices_ao, values, grad, support, hess))
+                else:
+                    values, grad = image.evaluate(delta, gradients)
+                    images.append(OrbitalImage(atom, translation, indices_ao, values, grad, support))
             yield GridTile(slice(begin, end), tuple(images))
 
     def sample_bloch(self, kpoints, coeff, points, *, gradients=False, block_size=512):
@@ -223,14 +242,26 @@ class GridIntegrator:
         """Return (rho, ABACUS kinetic density) from the same packed DM buffers."""
         return self._native.cal_gint_rho_tau(real_array(values, "density matrix"), symmetric, False)
 
-    def cal_gint_dvlocal(self, potential):
+    def cal_gint_dvlocal(self, potential, *, hermite=False):
         """Return <i,0|V|grad j,R> for x, y, z as a (3, packed_size) array.
 
         Each row follows block_layout, including both orientations. The gradient
         acts on the ket's spatial coordinate. A derivative with respect to that
-        ket centre carries a minus sign. This native kernel runs on the CPU.
+        ket centre carries a minus sign. With hermite=True differentiate
+        the scalar AO interpolant used by cal_gint_vl. By default use the
+        original ABACUS gradient kernel. Both run on the CPU.
         """
-        return self._native.cal_gint_dvlocal(real_array(potential, "potential"))
+        return self._native.cal_gint_dvlocal(real_array(potential, "potential"), hermite)
+
+    def cal_gint_ddvlocal(self, potential):
+        """Return packed ket Hessians and products of spatial AO gradients.
+
+        The first array holds <i|V|d_ab j> in xx,xy,xz,yy,yz,zz order.
+        The second holds <d_a i|V|d_b j> with shape (3, 3, packed_size).
+        Both use the same radial Hermite interpolation as cal_gint_vl
+        and cal_gint_dvlocal(hermite=True). This kernel runs on the CPU.
+        """
+        return self._native.cal_gint_ddvlocal(real_array(potential, "potential"))
 
     def cal_gint_fvl(self, potential, packed_dm):
         """Return the local-potential AO force contribution, shape (natoms, 3).

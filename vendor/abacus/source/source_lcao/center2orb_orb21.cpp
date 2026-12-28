@@ -324,3 +324,9 @@ std::vector<ModuleBase::Vector3<double>> Center2_Orb::Orb21::cal_grad_overlap(
 {
     return this->cal_magnetic_components<ModuleBase::Vector3<double>>(RA, RB, &Orb11::cal_grad_overlap);
 }
+
+std::vector<Center2_Orb::Orb11::Hessian> Center2_Orb::Orb21::cal_hess_overlap(
+    const ModuleBase::Vector3<double>& RA, const ModuleBase::Vector3<double>& RB) const
+{
+    return cal_magnetic_components<Orb11::Hessian>(RA, RB, &Orb11::cal_hess_overlap);
+}
