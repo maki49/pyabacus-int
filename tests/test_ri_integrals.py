@@ -19,13 +19,14 @@ ORBITAL = Path(__file__).resolve().parent / "PP_ORB/H_gga_6au_60Ry_1s.orb"
 
 
 def hydrogen_pair(positions, kernel, derivatives):
+    weights = dict(fock_weight=1., erfc_weight=-.5, omega=.4) if kernel == "rsh" else {}
     return generate_ri_integrals(
         20 * np.eye(3), positions, [0, 0], [ORBITAL], kernel=kernel, lcao_ecut=10,
-        lcao_dk=0.03, kmesh_times=2, rmesh_times=1, derivatives=derivatives,
+        lcao_dk=0.03, kmesh_times=2, rmesh_times=1, derivatives=derivatives, **weights,
     )
 
 
-@pytest.mark.parametrize("kernel", ["hf", "hse"])
+@pytest.mark.parametrize("kernel", ["hf", "hse", "rsh"])
 def test_relative_cartesian_derivative(kernel):
     positions = np.array([[0.0, 0.0, 0.0], [2.0, 0.3, 0.0]])
     key = (0, 1, (0, 0, 0))

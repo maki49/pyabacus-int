@@ -44,7 +44,8 @@ class RIIntegrator:
     def __init__(self, lattice, species, orbital_files, *, kernel, lcao_ecut,
                  omega=0.11, singularity_correction=None, lcao_dk=0.01,
                  lcao_dr=0.01, lcao_rmax=30.0, kmesh_times=4.0, rmesh_times=None,
-                 pca_threshold=1e-4, cs_inv_thr=-1.0, auxiliary_files=(), comm=None):
+                 pca_threshold=1e-4, cs_inv_thr=-1.0, auxiliary_files=(), comm=None,
+                 fock_weight=None, erfc_weight=None):
         def prepare():
             files = [str(Path(f).resolve(strict=True)) for f in orbital_files]
             aux = [str(Path(f).resolve(strict=True)) for f in auxiliary_files]
@@ -54,26 +55,36 @@ class RIIntegrator:
                 raise ValueError("orbital and auxiliary paths must be files")
             cell, _ = cell_lattice(lattice)
             types = cell_species(species, len(files))
-            if kernel not in ("hf", "hse"):
-                raise ValueError("kernel must be hf or hse")
+            if kernel not in ("hf", "hse", "rsh"):
+                raise ValueError("kernel must be hf, hse or rsh")
+            if kernel == "rsh":
+                if fock_weight is None or erfc_weight is None:
+                    raise ValueError("rsh requires fock_weight and erfc_weight")
+                full, short = float(fock_weight), float(erfc_weight)
+                if not np.isfinite([full, short]).all() or min(full, full + short) < 0 or not (full or short):
+                    raise ValueError("Require a nonzero kernel with nonnegative short and long range limits")
+            else:
+                if fock_weight is not None or erfc_weight is not None:
+                    raise ValueError("Only rsh accepts explicit weights")
+                full, short = (1., 0.) if kernel == "hf" else (0., 1.)
             correction = singularity_correction
             if correction is None:
-                correction = "spencer" if kernel == "hf" else "limits"
+                correction = "spencer" if full else "limits"
             if correction not in ("spencer", "limits"):
                 raise ValueError("supported two-center singularity corrections are spencer and limits")
             if lcao_dr != 0.01:
                 raise ValueError("native Center2_Orb RI interpolation requires lcao_dr=0.01 bohr")
             extension = rmesh_times
             if extension is None:
-                extension = 5.0 if kernel == "hf" else 1.5
+                extension = 5.0 if full else 1.5
             meshes = [lcao_ecut, lcao_dk, lcao_dr, lcao_rmax, kmesh_times, extension]
             if not all(np.isfinite(x) and x > 0 for x in meshes) or min(kmesh_times, extension) < 1:
                 raise ValueError("mesh settings must be positive and mesh multipliers at least one")
             if not np.isfinite([cs_inv_thr, pca_threshold, omega]).all() or not 0 <= pca_threshold < 1:
                 raise ValueError("provide finite RI kernel parameters and 0 <= pca_threshold < 1")
-            if kernel == "hse" and omega <= 0:
-                raise ValueError("HSE requires positive omega in inverse bohr")
-            settings = (kernel == "hse", omega, correction, *meshes, pca_threshold, cs_inv_thr)
+            if short and omega <= 0:
+                raise ValueError("Screened exchange requires positive omega in inverse bohr")
+            settings = (full, short, omega, correction, *meshes, pca_threshold, cs_inv_thr)
             return cell, types, files, aux, settings
 
         args = prepare() if comm is None else shared_inputs(comm, "RI", prepare, _signature)
@@ -143,7 +154,7 @@ def generate_ri_integrals(lattice, positions, species, orbital_files, *, kernel,
                           lcao_dk=0.01, lcao_dr=0.01, lcao_rmax=30.0,
                           kmesh_times=4.0, rmesh_times=None, pca_threshold=1e-4,
                           cs_inv_thr=-1.0, auxiliary_files=(), derivatives=True, partition=(0, 1),
-                          hessians=False):
+                          hessians=False, fock_weight=None, erfc_weight=None):
     """Compute real Gamma-point C, V, dC, dV on one process with ABACUS two-center RI.
 
     For successive fixed-cell ionic steps, construct one RIIntegrator and call
@@ -166,6 +177,8 @@ def generate_ri_integrals(lattice, positions, species, orbital_files, *, kernel,
     Arrays are read-only views owning shared native tensor storage.
     HF and short-range HSE both return unit-weight interactions; multiply the
     signed exchange action by the hybrid fraction once in the LR operator.
+    For kernel="rsh" the kernel is (fock_weight + erfc_weight*erfc(omega*r))/r.
+    Both coefficients are applied before fitting, including signed erfc weights.
     """
     # Reject an invalid ionic step before paying for the one-shot tabulation.
     sites = cell_positions(positions, np.size(species))
@@ -175,6 +188,6 @@ def generate_ri_integrals(lattice, positions, species, orbital_files, *, kernel,
         omega=omega, singularity_correction=singularity_correction, lcao_dk=lcao_dk,
         lcao_dr=lcao_dr, lcao_rmax=lcao_rmax, kmesh_times=kmesh_times,
         rmesh_times=rmesh_times, pca_threshold=pca_threshold, cs_inv_thr=cs_inv_thr,
-        auxiliary_files=auxiliary_files,
+        auxiliary_files=auxiliary_files, fock_weight=fock_weight, erfc_weight=erfc_weight,
     )
     return integrator._fit(sites, derivatives, partition, hessians)

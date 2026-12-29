@@ -18,7 +18,9 @@
 #include <pybind11/stl.h>
 
 #include <array>
+#include <iomanip>
 #include <map>
+#include <sstream>
 #include <memory>
 #include <numeric>
 #include <stdexcept>
@@ -145,7 +147,8 @@ class RIIntegrator
                  const std::vector<int> &species,
                  const std::vector<std::string> &orbitals,
                  const std::vector<std::string> &extra_aux,
-                 bool screened,
+                 double fock_weight,
+                 double erfc_weight,
                  double omega,
                  const std::string &correction,
                  double ecut,
@@ -198,15 +201,26 @@ class RIIntegrator
             }
         }
         using Type = Conv_Coulomb_Pot_K::Coulomb_Type;
-        const Type type = screened ? Type::Erfc : Type::Fock;
+        // Fit the three-center integrals and metric with the same mixed interaction.
         CoulombParam params;
-        params[type] = {
-            {{"alpha", "1"}, {"singularity_correction", correction}, {"omega", ModuleBase::GlobalFunc::TO_STRING(omega)}}};
-        if (correction == "spencer")
-        {
-            const double cutoff = RI_Util::spencer_cutoff(cell_.omega, 1);
-            params[type].front()["Rcut"] = ModuleBase::GlobalFunc::TO_STRING(cutoff);
-        }
+        auto add = [&](Type type, double weight) {
+            if (weight == 0.0)
+                return;
+            std::ostringstream coefficient;
+            coefficient << std::setprecision(17) << weight;
+            params[type].emplace_back();
+            auto &term = params[type].back();
+            term["alpha"] = coefficient.str();
+            term["singularity_correction"] = correction;
+            term["omega"] = ModuleBase::GlobalFunc::TO_STRING(omega);
+            if (correction == "spencer")
+            {
+                const double cutoff = RI_Util::spencer_cutoff(cell_.omega, 1);
+                term["Rcut"] = ModuleBase::GlobalFunc::TO_STRING(cutoff);
+            }
+        };
+        add(Type::Fock, fock_weight);
+        add(Type::Erfc, erfc_weight);
         OrbitalSet convolved = Conv_Coulomb_Pot_K::cal_orbs_ccp(abfs, params, rmesh_times);
         info_.Cs_inv_thr = cs_inv_thr;
         cv_->set_info_ri(&info_);
@@ -298,7 +312,7 @@ PYBIND11_MODULE(_ri, module)
 {
     py::class_<RIIntegrator>(module, "_RIIntegrator")
         .def(py::init<const std::array<double, 9> &, const std::vector<int> &, const std::vector<std::string> &,
-                      const std::vector<std::string> &, bool, double, const std::string &, double, double, double,
+                      const std::vector<std::string> &, double, double, double, const std::string &, double, double, double,
                       double, double, double, double, double, const py::object &>())
         .def_property_readonly("shared_table_bytes", &RIIntegrator::shared_table_bytes)
         .def("close", &RIIntegrator::close)
